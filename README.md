@@ -53,6 +53,10 @@ relies on that side to finish it: start with amounts you can afford to wait for.
 An order from TON that does not run ends after about five minutes. The money does not come back by itself: `return` finds
 your order from the transaction that locked the USDT and gives you the message for its contract. Anyone may send it, no signature is needed, and the money can only go to the wallet that opened the order.
 
+An order from Base is a signature. It runs only if your wallet has approved the USDC to the contract the order names (`verifyingContract`).
+Until the other side takes the order, your USDC stays in your wallet. If it takes the USDC and then stops, you cannot fetch it back yourself:
+the other side returns it after four minutes, or a holder of the order contract's access token does after five.
+
 ## As a library
 
 ```js

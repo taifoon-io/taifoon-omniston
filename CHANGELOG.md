@@ -6,6 +6,7 @@
   and says when the other side has taken the order or it is over.
 - `funded` looks back a quarter of an hour. It looked back three minutes, because a block on Base takes 0.2 seconds, not 2.
 - `funded` reads TON too, for an order from Base: two independent indexes have to show the same position.
+- The README says what an order from Base needs before it runs, and who returns the USDC when it stops half way.
 - `funded` also says whether the position is `posted` to Ethereum.
 
 ## 0.1.0
