@@ -8,6 +8,7 @@
     "costs [--from ton|base]": "the cost for five sizes, as a share of the amount; the TON network fee is apart",
     "check [amount] [--from ton|base] [--owner <address>] [--recipient <address>]": "have an order built and read its bytes: who is paid, how much, and who gets it back",
     "follow <quote-id> --owner <address> [--from ton|base]": "where an order stands",
+    "funded <hash> --recipient <base-address> [--arrives <amount>]": "whether your side on Base is funded for the hash of your secret, read from the chain by two providers or more",
     "grade [decision-id]": "the newest graded jobs on Taifoon, or one grade with its checks"
   },
   "last": {
@@ -19,14 +20,22 @@
     "follow": "→ the order reads {status}",
     "grade_jobs": "→ the {count} newest graded jobs; one in full: npx -y @taifoon/omniston grade {id}",
     "grade_one": "→ {verdict}, {passed} of {checks} code checks passed: {url}",
-    "failed": "→ {verb} stopped: {reason}"
+    "failed": "→ {verb} stopped: {reason}",
+    "side_funded": "→ funded: {arrives} is locked for you for {left} more seconds, by {providers} providers",
+    "side_paid": "→ paid: {arrives} reached you, by {providers} providers",
+    "side_ended": "→ over: this side ended without paying; keep the secret",
+    "side_empty": "→ not funded: the position holds less than it promises; keep the secret",
+    "side_absent": "→ not funded: nothing is locked for you under this hash in the last half hour; keep the secret",
+    "side_unknown": "→ not known: too few providers agree; keep the secret and ask again"
   },
   "refusal": {
     "side": "--from is ton or base",
     "amount": "name an amount in dollars, such as 100 or 12.5",
     "account": "{account} is no address on {side}",
     "no_quote_id": "name the quote: follow <quote-id> --owner <address>",
-    "no_owner": "name the wallet that opened the order: --owner <address>"
+    "no_owner": "name the wallet that opened the order: --owner <address>",
+    "no_hash": "name the hash of your secret: funded <hash> --recipient <base-address>",
+    "no_recipient": "name your account on Base: --recipient <base-address>"
   },
   "reason": {
     "no_quote": "nobody offers a price for this amount right now",

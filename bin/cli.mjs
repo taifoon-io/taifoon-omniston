@@ -3,7 +3,7 @@
 // nothing and sends nothing. Every word it prints comes from src/words.json.
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { SIDES, accountOf, build, checkOrder, coord, follow, other, quote, secretOf, unitsOf } from '../src/index.mjs';
+import { SIDES, accountOf, build, checkOrder, coord, follow, funded, other, quote, secretOf, unitsOf } from '../src/index.mjs';
 
 const W = JSON.parse(readFileSync(new URL('../src/words.json', import.meta.url), 'utf8'));
 const COORD = process.env.TAIFOON_COORD ?? 'https://coord.taifoon.dev';
@@ -51,6 +51,13 @@ const verbs = {
   async follow() {
     if (!pos[1]) refuse('no_quote_id'); if (!flag('owner')) refuse('no_owner'); const side = sideOf();
     const o = await follow(side, pos[1], account(side, flag('owner'))); return { out: o, last: fill(W.last.follow, { status: o.status ?? '—' }) };
+  },
+  async funded() {
+    const hash = /^(0x)?([0-9a-f]{64})$/i.exec(pos[1] ?? '')?.[2].toLowerCase() ?? refuse('no_hash'); if (!flag('recipient')) refuse('no_recipient');
+    const arrives = flag('arrives') === undefined ? 0n : amountOf('base', flag('arrives')); const f = await funded({ hash, recipient: account('base', flag('recipient')), arrives });
+    const left = f.ends_at ? Math.max(0, Math.round(f.ends_at - Date.now() / 1000)) : 0;
+    const out = f.position ? { state: f.state, arrives: money('base', f.arrives), ends_at: new Date(f.ends_at * 1000).toISOString(), position: f.position, transaction: f.transaction, providers: f.providers } : f;
+    return { out, refused: f.state !== 'funded', last: fill(W.last[`side_${f.state}`], { arrives: out.arrives, left, providers: f.providers }) };
   },
   async grade() {
     if (pos[1]) {

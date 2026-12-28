@@ -19,9 +19,11 @@ No sign-up, no API key. The package holds no key, signs nothing and sends nothin
 | `npx -y @taifoon/omniston costs` | the cost for five sizes, as a share of the amount |
 | `npx -y @taifoon/omniston check 100 --owner <ton-address> --recipient <base-address>` | an order built by the live service, and eight checks of its bytes |
 | `npx -y @taifoon/omniston follow <quote-id> --owner <address>` | where an order stands |
+| `npx -y @taifoon/omniston funded <hash> --recipient <base-address>` | whether your side on Base is funded, read from the chain by two providers or more |
 | `npx -y @taifoon/omniston grade [decision-id]` | the newest graded jobs on Taifoon, or one grade with its checks |
 
-With no verb it prices and checks an order both ways. Add `--json` for the answer alone. `check` exits 2 when an order must not be signed.
+With no verb it prices and checks an order both ways. Add `--json` for the answer alone. `check` exits 2 when an order must not be signed, and
+`funded` exits 2 unless your side is funded.
 The network fee on TON is paid in Gram and is shown apart from the cost.
 
 ## What `check` reads
@@ -40,7 +42,7 @@ The network fee on TON is paid in Gram and is shown apart from the cost.
 | the quote it belongs to | the hash of your secret |
 
 An order runs only against a secret. `secretOf()` makes one on your side, and the service is given its hash alone. Release the secret only
-after you have read on the chain yourself that your side is funded: the status that `follow` shows is the service's word, not a proof.
+once your side is funded: for USDC on Base `funded` reads that from the chain, while the status that `follow` shows is the service's word.
 Whoever knows the secret earlier can have your money released first.
 
 An order from TON that does not run ends after about five minutes. The money does not come back by itself: a message to the order's
