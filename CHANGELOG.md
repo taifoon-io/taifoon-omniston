@@ -3,7 +3,7 @@
 ## 0.2.0
 
 - `return` gives the message that ends an order on TON which did not run and pays its owner back. It finds the order from the transaction that locked the USDT,
-  and says when the other side has taken the order or it is over.
+  and says when the other side has taken the order, when the money went back, or when it is over.
 - `funded` looks back a quarter of an hour. It looked back three minutes, because a block on Base takes 0.2 seconds, not 2.
 - `check` reads a ninth fact: the order runs on Omniston's own contracts and code. Before, an order that sent the money to another account passed.
 - `check` reads the hash and the recipient of an order from Base at their own places, not anywhere in its bytes.

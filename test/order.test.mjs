@@ -20,9 +20,17 @@ test('it is open until the other side takes it, and ended once it has run', asyn
   const refused = (j) => (j.traces ? j : { transactions: j.transactions.slice(-2).map((x) => (x.in_msg.opcode === '0x2254c346' ? { ...x, description: { aborted: true } } : x)) });
   assert.equal((await read(refused)).state, 'open', 'a step the contract refused changes nothing');
 });
-test('an order whose run failed still holds its money: it is open again, never called over', async () => {
-  const rolled = (j) => (j.traces ? j : { transactions: [{ now: j.transactions[1].now + 200, in_msg: { opcode: '0x51389d98' }, out_msgs: [], description: { aborted: false } }, ...j.transactions.slice(-2)] });
-  const o = await read(rolled); assert.equal(o.state, 'open'); assert.ok(o.returns_at > o.opened_at + 300);
+test('an order whose run failed still holds its money: it is open again, and its time counts from its opening', async () => {
+  const rolled = (j) => (j.traces ? j : { transactions: [{ now: j.transactions.at(-1).now + 243, in_msg: { opcode: '0x7062b441' }, out_msgs: [], description: { aborted: false } }, ...j.transactions.slice(-2)] });
+  const o = await read(rolled); assert.equal(o.state, 'open'); assert.equal(o.returns_at, o.opened_at + 300);
+});
+test('returned means the whole amount went back to the owner, and nothing less', async () => {
+  // a real order whose run failed after 243 s and whose USDT went back 302 s after its opening
+  const back = JSON.parse(readFileSync(new URL('./returned.json', import.meta.url), 'utf8'));
+  const ask = (change = (x) => x) => orderOf(back.transaction, { send: async (url) => ({ ok: true, json: async () => change(structuredClone(back.said[url.split('/v3/')[1]])) }) });
+  assert.equal((await ask()).state, 'returned');
+  const pays = (fn) => (j) => { for (const t of j.traces ?? []) for (const x of Object.values(t.transactions)) if (x.in_msg.opcode === '0x18fd128c') x.out_msgs = fn(x.out_msgs); return j; };
+  assert.equal((await ask(pays(() => []))).state, 'ended'); await assert.rejects(ask((j) => { for (const t of j.traces ?? []) for (const x of Object.values(t.transactions)) if (x.in_msg.opcode === '0x18fd128c') x.in_msg.opcode = '0x0'; return j; }), /ton_unread/);
 });
 test('no order: another contract, a lock that failed, or a transaction the index does not show', async () => {
   assert.equal(await read(steps((x) => { if (x.account.toLowerCase() === TON_CONTRACT) x.account = `0:${'7'.repeat(64)}`; })), null);

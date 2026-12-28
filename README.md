@@ -51,8 +51,8 @@ After the secret is out, your money is paid to you by the side that funded it. I
 holder of the order contract's access token, on TON a wallet with a permit Omniston signed. You cannot collect it yourself, and after about three minutes the other side can take it back. So an order
 relies on that side to finish it: start with amounts you can afford to wait for.
 
-An order from TON that does not run ends after about five minutes. The money does not come back by itself: `return` finds
-your order from the transaction that locked the USDT and gives you the message for its contract. Anyone may send it, no signature is needed, and the money can only go to the wallet that opened the order.
+An order from TON that does not run ends after about five minutes. Somebody usually sends its contract the message that pays the
+USDT back within seconds. If nobody does, `return` finds your order from the transaction that locked the USDT and gives you the message for its contract. Anyone may send it, no signature is needed, and the money can only go to the wallet that opened the order.
 
 An order from Base is a signature. It runs only if your wallet has approved the USDC to the contract the order names.
 `check --from base --owner <your-address>` reads whether it has, and gives you the call that approves exactly this amount.
