@@ -19,7 +19,7 @@ No sign-up, no API key. The package holds no key, signs nothing and sends nothin
 | `npx -y @taifoon/omniston costs` | the cost for five sizes, as a share of the amount |
 | `npx -y @taifoon/omniston check 100 --owner <ton-address> --recipient <base-address>` | an order built by the live service, and eight checks of its bytes |
 | `npx -y @taifoon/omniston follow <quote-id> --owner <address>` | where an order stands |
-| `npx -y @taifoon/omniston funded <hash> --recipient <base-address>` | whether your side on Base is funded, read from the chain by two providers or more |
+| `npx -y @taifoon/omniston funded <hash> --recipient <address>` | whether your side, on Base or on TON, is funded, read from the chain by two providers or more |
 | `npx -y @taifoon/omniston return <lock-transaction>` | the message that ends an order on TON which did not run and pays its owner back |
 | `npx -y @taifoon/omniston grade [decision-id]` | the newest graded jobs on Taifoon, or one grade with its checks |
 
@@ -43,11 +43,11 @@ The network fee on TON is paid in Gram and is shown apart from the cost.
 | the quote it belongs to | the hash of your secret |
 
 An order runs only against a secret. `secretOf()` makes one on your side, and the service is given its hash alone. Release the secret only
-once your side is funded: for USDC on Base `funded` reads that from the chain, while the status that `follow` shows is the service's word.
+once your side is funded: `funded` reads that from the chain, on Base and on TON, while the status that `follow` shows is the service's word.
 Whoever knows the secret earlier can have your money released first.
 
-After the secret is out, the USDC on Base is paid to you by the side that funded it, or in the position's last minute by a holder of the
-order contract's access token. You cannot collect it yourself, and after about three minutes the other side can take it back. So an order
+After the secret is out, your money is paid to you by the side that funded it. In the position's last minute somebody else may do it: on Base a
+holder of the order contract's access token, on TON a wallet with a permit Omniston signed. You cannot collect it yourself, and after about three minutes the other side can take it back. So an order
 relies on that side to finish it: start with amounts you can afford to wait for.
 
 An order from TON that does not run ends after about five minutes. The money does not come back by itself: `return` finds

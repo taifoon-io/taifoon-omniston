@@ -8,7 +8,7 @@
     "costs [--from ton|base]": "the cost for five sizes, as a share of the amount; the TON network fee is apart",
     "check [amount] [--from ton|base] [--owner <address>] [--recipient <address>]": "have an order built and read its bytes: who is paid, how much, and who gets it back",
     "follow <quote-id> --owner <address> [--from ton|base]": "where an order stands",
-    "funded <hash> --recipient <base-address> [--arrives <amount>]": "whether your side on Base is funded for the hash of your secret, read from the chain by two providers or more",
+    "funded <hash> --recipient <address> [--arrives <amount>]": "whether your side on Base or TON is funded for the hash of your secret, read from the chain by two providers or more",
     "return <lock-transaction | order-address>": "the message that ends an order on TON which did not run and pays its owner back; you send it",
     "grade [decision-id]": "the newest graded jobs on Taifoon, or one grade with its checks"
   },
@@ -26,7 +26,7 @@
     "side_paid": "→ paid: {arrives} reached you, by {providers} providers",
     "side_ended": "→ over: this side ended without paying; keep the secret",
     "side_empty": "→ not funded: the position holds less than it promises; keep the secret",
-    "side_absent": "→ not funded: nothing is locked for you under this hash in the last quarter of an hour; keep the secret",
+    "side_absent": "→ not funded: nothing is locked for you under this hash in the newest blocks; keep the secret",
     "side_unknown": "→ not known: too few providers agree; keep the secret and ask again",
     "return": "→ send this message to any TON node: once the order's time is over, its whole amount goes back to the wallet that opened it",
     "return_reserved": "→ the other side has taken this order: follow it; it can be returned only if that run fails",
@@ -38,8 +38,8 @@
     "account": "{account} is no address on {side}",
     "no_quote_id": "name the quote: follow <quote-id> --owner <address>",
     "no_owner": "name the wallet that opened the order: --owner <address>",
-    "no_hash": "name the hash of your secret: funded <hash> --recipient <base-address>",
-    "no_recipient": "name your account on Base: --recipient <base-address>",
+    "no_hash": "name the hash of your secret: funded <hash> --recipient <address>",
+    "no_recipient": "name your account on the side you receive on: --recipient <address>",
     "no_order": "name the transaction that locked your USDT, or the order's own address on TON: return <lock-transaction | order-address>",
     "no_such_lock": "this transaction opened no order between TON and another network"
   },

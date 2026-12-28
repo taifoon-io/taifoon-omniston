@@ -212,7 +212,8 @@ async function readPosition({ position, opened, closed }, { hash, recipient, arr
  * `posted`: `quorum` of them also see its block posted to Ethereum; before that Base's own operator could still drop it. The position pays you
  * only when the side that funded it, or in its last minute a holder of the contract's access token, takes that step: you cannot do it yourself.
  */
-export async function funded({ hash, recipient, arrives = 0n, block, now = Date.now() / 1000 }, { rpcs = SIDES.base.rpcs, quorum = SIDES.base.quorum, send } = {}) {
+export async function funded(want, io = {}) { return accountOf('ton', want.recipient) ? fundedOnTon({ ...want, recipient: accountOf('ton', want.recipient) }, io) : fundedOnBase(want, io); }
+async function fundedOnBase({ hash, recipient, arrives = 0n, block, now = Date.now() / 1000 }, { rpcs = SIDES.base.rpcs, quorum = SIDES.base.quorum, send } = {}) {
   const found = (await Promise.allSettled(rpcs.map((rpc) => positionsOf(hash, block, { rpc, send })))).filter((r) => r.status === 'fulfilled').map((r) => r.value);
   if (!found.length) return { state: 'unknown' };
   const at = new Map(); for (const c of found.flat()) at.set(c.position, { ...c, closed: c.closed ?? at.get(c.position)?.closed ?? null });
@@ -224,4 +225,57 @@ export async function funded({ hash, recipient, arrives = 0n, block, now = Date.
     if (said.filter((r) => r.state === 'foreign').length < quorum) unsure = true;
   }
   return { state: unsure ? 'unknown' : 'absent' };
+}
+
+// ── the side on TON, read by two indexes ──
+/** the USDT wallet of Omniston's contract on TON: a lock of any other token comes from another wallet */
+const TON_USDT_WALLET = '0:4d8c50cd4eabdb281c584edb5464dd8af5bc2c10e2ae01dadf787339c5368a4c';
+/** the code a position on TON pays out by, as its cell's hash: a position with other code could pay somebody else */
+const POSITION_CODE = 'd30423575384773abaad8d3c6f763898afa3d57a5693005904b7c61e95cee630';
+const PAYS = 0x0f8a7ea5; const low = (a) => String(a ?? '').toLowerCase();
+/** two independent indexes of TON, each with its own words for the same transaction; `body` is read only where it is needed */
+export const TON_INDEXES = [
+  { url: (a, n) => `https://toncenter.com/api/v3/transactions?sort=desc&limit=${n}&account=${encodeURIComponent(a)}`, take: (j) => j.transactions.filter((x) => x.mc_block_seqno && !x.emulated).map((x) => ({ at: x.now, hash: Buffer.from(x.hash, 'base64').toString('hex'), ok: !x.description?.aborted, source: low(x.in_msg?.source), op: x.in_msg?.opcode,
+    body: () => Cell.fromBase64(x.in_msg.message_content.body), out: x.out_msgs.map((m) => ({ op: m.opcode, to: low(m.destination), body: () => Cell.fromBase64(m.message_content.body) })) })) },
+  { url: (a, n) => `https://tonapi.io/v2/blockchain/accounts/${encodeURIComponent(a)}/transactions?limit=${n}`, take: (j) => j.transactions.map((x) => ({ at: x.utime, hash: x.hash, ok: x.success === true && !x.aborted, source: low(x.in_msg?.source?.address), op: x.in_msg?.op_code,
+    body: () => Cell.fromBoc(Buffer.from(x.in_msg.raw_body, 'hex'))[0], out: x.out_msgs.map((m) => ({ op: m.op_code, to: low(m.destination?.address), body: () => Cell.fromBoc(Buffer.from(m.raw_body, 'hex'))[0] })) })) },
+];
+async function indexed(index, account, n, { send = fetch, wait = 1_200 }) {
+  for (let i = 0; i < 6; i++) {
+    const r = await send(index.url(account, n), { signal: AbortSignal.timeout(20_000) }); if (r.ok) return index.take(await r.json()); if (r.status !== 429 && r.status < 500) break;
+    await new Promise((done) => { setTimeout(done, wait); }); // both allow about one read a second
+  }
+  return fail('ton_unread');
+}
+/** the terms of a position on TON from the message that opened it, or null: whom it pays, how much after the fees, and its two times (pure) */
+export function tonPosition(message) {
+  try {
+    const m = message.beginParse(); m.skip(96); const funds = m.loadCoins(); const p = message.refs.at(-1); const [terms, code, , fees] = p.refs; const t = terms.beginParse();
+    if (p.beginParse().loadUint(32) !== 0xc0a5f0d9 || t.loadUint(32) !== 0x9439f10c || code.hash().toString('hex') !== POSITION_CODE) return null;
+    const hash = t.loadBuffer(32).toString('hex'); const recipient = t.loadAddress().toRawString(); t.skip(64); const others = t.loadUint(64); const back = t.loadUint(64);
+    const f = fees.beginParse(); f.loadMaybeAddress(); const cut = [f.loadUint(32), f.loadUint(32)].map((ppm) => (funds * BigInt(ppm) + 999_999n) / 1_000_000n); if (f.loadUint(32) !== 0) return null;
+    return { hash, recipient, funds, arrives: funds - cut[0] - cut[1], others, back };
+  } catch { return null; } // reason: a lock that is no position has other cells
+}
+/** the position under `hash` that pays `recipient`, as one index shows it; `foreign` when all under this hash are somebody else's */
+async function tonSays(index, { hash, recipient, arrives, now }, io) {
+  const all = await indexed(index, TON_CONTRACT, 100, io); let foreign = false;
+  for (const x of all) {
+    if (!x.ok || x.op !== OP.taken) continue;
+    const t = tonPosition(x.body()); if (t?.hash !== hash) continue; const position = x.out.find((m) => m.op === OP.opened)?.to;
+    if (!position || x.source !== TON_USDT_WALLET || t.recipient !== recipient || t.arrives < BigInt(arrives)) { foreign = true; continue; }
+    const base = { position, transaction: x.hash, recipient, funds: t.funds, arrives: t.arrives, public_from: x.at + t.others, ends_at: x.at + t.back };
+    const end = all.find((e) => e.ok && e.source === position && e.op === OP.pays_out);
+    if (end) { const paid = end.out.some((m) => { if (Number(m.op) !== PAYS) return false; const b = m.body().beginParse(); b.skip(96); return b.loadCoins() >= t.arrives && b.loadAddress().toRawString() === recipient; }); return { state: paid ? 'paid' : 'ended', ...base }; }
+    if (base.ends_at <= now) return { state: 'ended', ...base };
+    const own = await indexed(index, position, 5, io); return { state: own.some((e) => e.ok && e.source === TON_CONTRACT && e.op === OP.opened) ? 'funded' : 'empty', ...base };
+  }
+  // the newest hundred steps: a position is over after three minutes, so one that is older than these is no position to wait for
+  return { state: foreign ? 'foreign' : 'absent' };
+}
+async function fundedOnTon({ hash, recipient, arrives = 0n, now = Date.now() / 1000 }, { indexes = TON_INDEXES, quorum = 2, ...io } = {}) {
+  const said = (await Promise.allSettled(indexes.map((i) => tonSays(i, { hash, recipient, arrives, now }, io)))).filter((r) => r.status === 'fulfilled').map((r) => (r.value.state === 'foreign' ? { state: 'absent' } : r.value));
+  const same = said.filter((r) => said.filter((o) => o.state === r.state && o.position === r.position && o.ends_at === r.ends_at && o.arrives === r.arrives).length >= quorum);
+  if (!same.length) return { state: 'unknown' };
+  return same[0].state === 'absent' ? { state: 'absent' } : { ...same[0], posted: true, providers: same.length }; // a block both indexes show is in TON's masterchain, which is final
 }
