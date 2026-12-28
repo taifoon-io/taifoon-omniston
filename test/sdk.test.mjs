@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { accountOf, checkOrder, quote, secretOf, SIDES, unitsOf } from '../src/index.mjs';
+import { Address, Cell, loadMessage } from '@ton/core';
+import { accountOf, checkOrder, quote, returnMessage, secretOf, SIDES, unitsOf } from '../src/index.mjs';
 
 const big = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, /^\d+n$/.test(v) ? BigInt(v.slice(0, -1)) : v]));
 const ORDERS = JSON.parse(readFileSync(new URL('./orders.json', import.meta.url), 'utf8')).map((o) => ({ ...o, quote: big(o.quote) }));
@@ -48,4 +49,12 @@ test('the best price wins, a quote id has all its digits, and no price is a reas
   await assert.rejects(quote('ton', 100n, { connect: socket([{ params: { result: { no_quote: {} } } }]), waitMs: 20 }), /^Error: no_quote$/);
   await assert.rejects(quote('ton', 100n, { connect: socket([{ error: { message: 'busy' } }]) }), /^Error: busy$/);
   await assert.rejects(quote('ton', 100n, { connect: socket([]), waitMs: 20 }), /^Error: timeout$/);
+});
+
+// the body was run against the contract's mainnet code in a sandbox: refused at 299 s, the whole amount back to the owner at 301 s
+test('the return message goes to the order alone, asks for its end and carries nothing else', () => {
+  const order = `0:${'5'.repeat(64)}`; const m = loadMessage(Cell.fromBase64(returnMessage(order)).beginParse());
+  assert.equal(m.info.type, 'external-in'); assert.ok(m.info.dest.equals(Address.parse(order))); assert.equal(m.init ?? null, null);
+  const b = m.body.beginParse(); assert.deepEqual([b.loadUint(32), b.loadMaybeAddress(), b.loadUint(32), b.remainingBits, b.remainingRefs], [0x2114702d, null, 0, 0, 0]);
+  assert.throws(() => returnMessage('0x1'), /no_order_address/);
 });

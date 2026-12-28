@@ -20,6 +20,7 @@ No sign-up, no API key. The package holds no key, signs nothing and sends nothin
 | `npx -y @taifoon/omniston check 100 --owner <ton-address> --recipient <base-address>` | an order built by the live service, and eight checks of its bytes |
 | `npx -y @taifoon/omniston follow <quote-id> --owner <address>` | where an order stands |
 | `npx -y @taifoon/omniston funded <hash> --recipient <base-address>` | whether your side on Base is funded, read from the chain by two providers or more |
+| `npx -y @taifoon/omniston return <order-address>` | the message that ends an order on TON which did not run and pays its owner back |
 | `npx -y @taifoon/omniston grade [decision-id]` | the newest graded jobs on Taifoon, or one grade with its checks |
 
 With no verb it prices and checks an order both ways. Add `--json` for the answer alone. `check` exits 2 when an order must not be signed, and
@@ -45,8 +46,8 @@ An order runs only against a secret. `secretOf()` makes one on your side, and th
 once your side is funded: for USDC on Base `funded` reads that from the chain, while the status that `follow` shows is the service's word.
 Whoever knows the secret earlier can have your money released first.
 
-An order from TON that does not run ends after about five minutes. The money does not come back by itself: a message to the order's
-contract returns it, and it can only return to the wallet that opened the order.
+An order from TON that does not run ends after about five minutes. The money does not come back by itself: `return` gives you the
+message for the order's contract. Anyone may send it, no signature is needed, and the money can only go to the wallet that opened the order.
 
 ## As a library
 

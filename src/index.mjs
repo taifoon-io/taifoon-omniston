@@ -4,7 +4,7 @@
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { keccak_256 } from '@noble/hashes/sha3';
-import { Address, Cell } from '@ton/core';
+import { Address, Cell, beginCell, external, storeMessage } from '@ton/core';
 
 /** the two networks and their dollar tokens, vendored from the coord language (scripts/vendor.mjs) */
 export const { sides: SIDES } = JSON.parse(readFileSync(new URL('../coord-lang/omniston.json', import.meta.url), 'utf8'));
@@ -99,6 +99,16 @@ export function tonOrder(payload) {
   const d = target.beginParse();
   return { gives, quote_id: at(order, 32).loadBuffer(32).toString('hex'), hash: at(lock, 32).loadBuffer(32).toString('hex'), owners: [response, own(order, 300), own(lock.refs[0], 11), own(back, 278)],
     chain: d.loadUintBig(64), token: `0x${d.loadBuffer(20).toString('hex')}`, recipient: `0x${d.loadBuffer(20).toString('hex')}`, funds: d.loadCoins() };
+}
+
+/**
+ * The message that ends an order on TON which did not run, as a base64 BOC for any TON node. It needs no signature and anyone may send it: the
+ * order's contract takes it only once its time is over (300 s, and the same after a rolled-back run) and pays its owner back, never anyone else.
+ */
+export function returnMessage(order) {
+  const to = accountOf('ton', order); if (!to) fail('no_order_address');
+  const body = beginCell().storeUint(0x2114702d, 32).storeAddress(null).storeUint(0, 32).endCell();
+  return beginCell().store(storeMessage(external({ to: Address.parse(to), body }))).endCell().toBoc().toString('base64');
 }
 
 /** where an order stands: the service's own words for it. It is no proof that your side is funded: read that on the chain yourself */

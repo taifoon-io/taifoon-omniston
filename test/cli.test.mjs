@@ -15,7 +15,7 @@ test('a wrong side, amount, address or a missing name is refused before anything
   const says = (args, text) => { const r = run(...args); assert.equal(r.code, 1); assert.ok(r.out.includes(text), r.out); };
   says(['quote', '--from', 'mars'], W.refusal.side); says(['quote', '-5'], W.refusal.amount); says(['check', '5', '--owner', 'me'], 'me is no address');
   says(['follow'], W.refusal.no_quote_id); says(['follow', 'ab'], W.refusal.no_owner);
-  says(['funded', 'ab'], W.refusal.no_hash); says(['funded', 'ab'.repeat(32)], W.refusal.no_recipient);
+  says(['return'], W.refusal.no_order); says(['return', '0x1'], '0x1 is no address'); says(['funded', 'ab'], W.refusal.no_hash); says(['funded', 'ab'.repeat(32)], W.refusal.no_recipient);
 });
 test('a service that cannot be reached is named, and scripts get the code', () => {
   assert.ok(run('quote').out.includes(W.reason.unreachable)); assert.deepEqual(JSON.parse(run('quote', '--json').out), { ok: false, error: 'unreachable' });

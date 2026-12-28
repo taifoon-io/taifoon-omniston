@@ -3,7 +3,7 @@
 // nothing and sends nothing. Every word it prints comes from src/words.json.
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { SIDES, accountOf, build, checkOrder, coord, follow, funded, other, quote, secretOf, unitsOf } from '../src/index.mjs';
+import { SIDES, accountOf, build, checkOrder, coord, follow, funded, other, quote, returnMessage, secretOf, unitsOf } from '../src/index.mjs';
 
 const W = JSON.parse(readFileSync(new URL('../src/words.json', import.meta.url), 'utf8'));
 const COORD = process.env.TAIFOON_COORD ?? 'https://coord.taifoon.dev';
@@ -59,6 +59,7 @@ const verbs = {
     const out = f.position ? { state: f.state, arrives: money('base', f.arrives), ends_at: new Date(f.ends_at * 1000).toISOString(), position: f.position, transaction: f.transaction, providers: f.providers } : f;
     return { out, refused: f.state !== 'funded', last: fill(W.last[`side_${f.state}`], { arrives: out.arrives, left, providers: f.providers }) };
   },
+  async return() { const order = account('ton', pos[1] ?? refuse('no_order')); return { out: { order, message: returnMessage(order) }, last: W.last.return }; },
   async grade() {
     if (pos[1]) {
       const d = await coord(`/v1/judge/decisions/${encodeURIComponent(pos[1])}`); if (!d.decision) throw new Error(d.code ?? d.error ?? 'decision_not_found');

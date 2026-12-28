@@ -9,6 +9,7 @@
     "check [amount] [--from ton|base] [--owner <address>] [--recipient <address>]": "have an order built and read its bytes: who is paid, how much, and who gets it back",
     "follow <quote-id> --owner <address> [--from ton|base]": "where an order stands",
     "funded <hash> --recipient <base-address> [--arrives <amount>]": "whether your side on Base is funded for the hash of your secret, read from the chain by two providers or more",
+    "return <order-address>": "the message that ends an order on TON which did not run and pays its owner back; you send it",
     "grade [decision-id]": "the newest graded jobs on Taifoon, or one grade with its checks"
   },
   "last": {
@@ -26,7 +27,8 @@
     "side_ended": "→ over: this side ended without paying; keep the secret",
     "side_empty": "→ not funded: the position holds less than it promises; keep the secret",
     "side_absent": "→ not funded: nothing is locked for you under this hash in the last half hour; keep the secret",
-    "side_unknown": "→ not known: too few providers agree; keep the secret and ask again"
+    "side_unknown": "→ not known: too few providers agree; keep the secret and ask again",
+    "return": "→ send this message to any TON node: once the order's time is over, its whole amount goes back to the wallet that opened it"
   },
   "refusal": {
     "side": "--from is ton or base",
@@ -35,7 +37,8 @@
     "no_quote_id": "name the quote: follow <quote-id> --owner <address>",
     "no_owner": "name the wallet that opened the order: --owner <address>",
     "no_hash": "name the hash of your secret: funded <hash> --recipient <base-address>",
-    "no_recipient": "name your account on Base: --recipient <base-address>"
+    "no_recipient": "name your account on Base: --recipient <base-address>",
+    "no_order": "name the order's own address on TON: return <order-address>"
   },
   "reason": {
     "no_quote": "nobody offers a price for this amount right now",
