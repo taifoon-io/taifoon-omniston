@@ -29,3 +29,9 @@ test('one provider that can search the logs is enough to find it, but two have t
   const blind = (m, p, x) => (m === 'eth_getLogs' ? null : x); const mute = () => null; assert.equal((await ask(BACK, {}, { b: blind, c: blind })).state, 'returned');
   assert.deepEqual(await ask(BACK, {}, { b: blind, c: blind, a: (m, p, x) => (m === 'eth_getTransactionReceipt' ? null : x) }), { state: 'unknown' }); assert.deepEqual(await ask(BACK, { hash: 'ab'.repeat(32) }, { b: blind, c: mute }), { state: 'unknown' }, 'finding nothing takes two');
 });
+test('with its transaction it is read at any later time, and a transaction that is not its lock proves nothing', async () => {
+  const late = (m, p, x) => { if (m === 'eth_blockNumber') return '0xfffffff'; if (m === 'eth_getLogs') return Object.entries(said).filter(([k]) => k.startsWith('eth_getLogs') && k.includes(p[0].address)).flatMap(([, v]) => v).filter((l) => Number(l.blockNumber) >= Number(p[0].fromBlock) && Number(l.blockNumber) <= Number(p[0].toBlock)); return x; };
+  const [back, paid] = await Promise.all([ask(BACK), ask(PAID)]);
+  assert.equal((await ask(BACK, { block: undefined, transaction: back.transaction }, { all: late })).state, 'returned'); assert.equal((await ask(PAID, { block: undefined, transaction: paid.transaction }, { all: late })).state, 'ended');
+  assert.deepEqual(await ask(BACK, { block: undefined, transaction: paid.transaction }, { all: late }), { state: 'unknown' });
+});

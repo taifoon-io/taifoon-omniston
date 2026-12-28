@@ -271,12 +271,20 @@ const moved = (receipt) => receipt.logs.filter((l) => l.address.toLowerCase() ==
 const isLock = (l, { hash, owner, units }) => { const at = (i) => l.data.slice(2 + 64 * i, 66 + 64 * i); return l.address.toLowerCase() === BASE_CONTRACT && l.topics[0] === LOCKED && at(3) === hash && addr(at(4)) === owner && addr(at(6)) === SIDES.base.token.address && BigInt(`0x${at(7)}`) === units; };
 /** where one provider finds the lock of an order and its end: only transactions to read, no proof yet */
 async function findLock(want, io) {
+  if (want.transaction) { // the lock is known: only its end is looked for
+    const [[tip], [receipt]] = await Promise.all([baseRpc([['eth_blockNumber']], io), baseRpc([['eth_getTransactionReceipt', want.transaction]], io)]);
+    if (receipt?.status !== '0x1' || !receipt.logs.some((l) => isLock(l, want))) return { opened: null, closed: null };
+    return { opened: want.transaction, closed: await endOf(positionIn(receipt, want), Number(receipt.blockNumber), Number(tip), io) };
+  }
   const [tip] = want.block ? [want.block] : await baseRpc([['eth_blockNumber']], io); const head = Number(tip); const hexOf = (n) => `0x${Math.max(0, n).toString(16)}`;
   const pages = await baseRpc(Array.from({ length: PAGES }, (_, i) => ['eth_getLogs', { address: BASE_CONTRACT, topics: [LOCKED], fromBlock: hexOf(head - (i + 1) * PAGE + 1), toBlock: hexOf(head - i * PAGE) }]), io);
   const l = pages.flat().find((x) => isLock(x, want)); if (!l) return { opened: null, closed: null };
-  const [receipt] = await baseRpc([['eth_getTransactionReceipt', l.transactionHash]], io); const position = positionIn(receipt, want); const from = Number(l.blockNumber);
-  const ends = await baseRpc([0, 1].filter((i) => from + i * PAGE <= head).map((i) => ['eth_getLogs', { address: position, fromBlock: hexOf(from + i * PAGE), toBlock: hexOf(Math.min(head, from + (i + 1) * PAGE - 1)) }]), io);
-  return { opened: l.transactionHash, closed: ends.flat().find((x) => [SIG.paid, SIG.cancelled].includes(x.topics[0]))?.transactionHash ?? null };
+  const [receipt] = await baseRpc([['eth_getTransactionReceipt', l.transactionHash]], io); return { opened: l.transactionHash, closed: await endOf(positionIn(receipt, want), Number(l.blockNumber), head, io) };
+}
+/** the transaction that ended a position within the six minutes after its opening, or null */
+async function endOf(position, from, head, io) {
+  const ends = await baseRpc([0, 1].filter((i) => from + i * PAGE <= head).map((i) => ['eth_getLogs', { address: position, fromBlock: `0x${(from + i * PAGE).toString(16)}`, toBlock: `0x${Math.min(head, from + (i + 1) * PAGE - 1).toString(16)}` }]), io);
+  return ends.flat().find((x) => [SIG.paid, SIG.cancelled].includes(x.topics[0]))?.transactionHash ?? null;
 }
 const positionIn = (receipt, { owner, units }) => moved(receipt).find(([from, , n]) => from === owner && n === units)?.[1] ?? fail('base_unread');
 /** what one provider's own receipts say about that lock */
@@ -290,11 +298,12 @@ async function readLock({ opened, closed }, want, io) {
 /**
  * Where the USDC of an order from Base is: `absent` (no side took the order in the last quarter of an hour, so the USDC never left its wallet for
  * it), `locked`, `returned` (the whole amount is back with its owner), `ended` (it was paid on), or `unknown`. Any provider may find the lock;
- * `quorum` of them have to read the same from its receipts, or, for `absent`, to find nothing.
+ * `quorum` of them have to read the same from its receipts, or, for `absent`, to find nothing. With the `transaction` that locked it, it is read at
+ * any later time; one that is not this order's lock is `unknown`.
  */
-export async function lockOnBase({ hash, owner, units, block }, { rpcs = SIDES.base.rpcs, quorum = SIDES.base.quorum, send } = {}) {
-  const want = { hash, owner, units: BigInt(units), block }; const answers = async (f) => (await Promise.allSettled(rpcs.map((rpc) => f({ rpc, send })))).filter((r) => r.status === 'fulfilled').map((r) => r.value);
-  const found = await answers((io) => findLock(want, io)); const opened = found.find((f) => f.opened)?.opened; if (!opened) return { state: found.length >= quorum ? 'absent' : 'unknown' };
+export async function lockOnBase({ hash, owner, units, block, transaction }, { rpcs = SIDES.base.rpcs, quorum = SIDES.base.quorum, send } = {}) {
+  const want = { hash, owner, units: BigInt(units), block, transaction }; const answers = async (f) => (await Promise.allSettled(rpcs.map((rpc) => f({ rpc, send })))).filter((r) => r.status === 'fulfilled').map((r) => r.value);
+  const found = await answers((io) => findLock(want, io)); const opened = found.find((f) => f.opened)?.opened; if (!opened) return { state: !transaction && found.length >= quorum ? 'absent' : 'unknown' };
   const closed = found.find((f) => f.opened === opened && f.closed)?.closed ?? null; const said = await answers((io) => readLock({ opened, closed }, want, io));
   const same = said.filter((r) => r.state !== 'foreign' && said.filter((o) => o.state === r.state && o.position === r.position).length >= quorum); return same.length ? { ...same[0], providers: same.length } : { state: 'unknown' };
 }
