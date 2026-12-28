@@ -1,0 +1,10 @@
+// Reads the live service; nothing is signed or sent.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+test('the demo prices and checks an order both ways', { timeout: 60_000 }, () => {
+  const r = spawnSync(process.execPath, [fileURLToPath(new URL('../bin/cli.mjs', import.meta.url)), 'demo', '--json'], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stdout); const j = JSON.parse(r.stdout);
+  for (const side of [j.from_ton, j.from_base]) { assert.equal(side.checks.length, 8); assert.ok(side.checks.every((c) => c.ok)); assert.ok(Number(side.quote.cost_percent) < 5); }
+});

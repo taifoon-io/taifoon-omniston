@@ -1,0 +1,38 @@
+{
+  "about": "The words the CLI prints, in one place: the help of each verb and the last line of each answer. bin/cli.mjs fills the {names}; it holds no sentence of its own.",
+  "usage": "taifoon-omniston <verb> [--json]   (USDT on TON, USDC on Base, through Omniston)",
+  "json": "--json prints the answer alone, as JSON, for scripts",
+  "verbs": {
+    "demo": "quote both ways, then check an order both ways; nothing is signed or sent (the default)",
+    "quote [amount] [--from ton|base]": "the live price of moving an amount, and what arrives",
+    "costs [--from ton|base]": "the cost for five sizes, as a share of the amount; the TON network fee is apart",
+    "check [amount] [--from ton|base] [--owner <address>] [--recipient <address>]": "have an order built and read its bytes: who is paid, how much, and who gets it back",
+    "follow <quote-id> --owner <address> [--from ton|base]": "where an order stands",
+    "grade [decision-id]": "the newest graded jobs on Taifoon, or one grade with its checks"
+  },
+  "last": {
+    "quote": "→ {gives} on {from} becomes {arrives} on {to} in about {seconds} s; it costs {cost} ({share} %){gas}",
+    "gas": ", plus about {gas} Gram in TON network fees",
+    "costs": "→ moving {best} {token} costs the smallest share: {share} %",
+    "check_ok": "→ {passed} of {checks} checks passed on the order's own bytes; nothing was signed or sent",
+    "check_bad": "→ do not sign this order: {failed}",
+    "follow": "→ the order reads {status}",
+    "grade_jobs": "→ the {count} newest graded jobs; one in full: npx -y @taifoon/omniston grade {id}",
+    "grade_one": "→ {verdict}, {passed} of {checks} code checks passed: {url}",
+    "failed": "→ {verb} stopped: {reason}"
+  },
+  "refusal": {
+    "side": "--from is ton or base",
+    "amount": "name an amount in dollars, such as 100 or 12.5",
+    "account": "{account} is no address on {side}",
+    "no_quote_id": "name the quote: follow <quote-id> --owner <address>",
+    "no_owner": "name the wallet that opened the order: --owner <address>"
+  },
+  "reason": {
+    "no_quote": "nobody offers a price for this amount right now",
+    "timeout": "Omniston did not answer in time",
+    "unreachable": "Omniston cannot be reached",
+    "unreadable": "Omniston answered something this package cannot read",
+    "unknown_hash_function": "the order uses a hash function this package does not know"
+  }
+}

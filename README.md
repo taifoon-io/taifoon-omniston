@@ -1,0 +1,69 @@
+<p align="center">
+  <img src="assets/banner.svg" alt="Taifoon for Omniston: TON and Base, both ways" width="100%">
+</p>
+
+**Your AI agent reads the live price of moving USDT on TON to USDC on Base, or back, and checks the order's own bytes before anyone signs it, from one command.**
+
+```sh
+npx -y @taifoon/omniston
+```
+
+No sign-up, no API key. The package holds no key, signs nothing and sends nothing.
+
+## What you run, what you get
+
+| Run | You get |
+|---|---|
+| `npx -y @taifoon/omniston quote 100` | the live price of moving 100 USDT from TON to Base, and what arrives |
+| `npx -y @taifoon/omniston quote 100 --from base` | the same, from Base to TON |
+| `npx -y @taifoon/omniston costs` | the cost for five sizes, as a share of the amount |
+| `npx -y @taifoon/omniston check 100 --owner <ton-address> --recipient <base-address>` | an order built by the live service, and eight checks of its bytes |
+| `npx -y @taifoon/omniston follow <quote-id> --owner <address>` | where an order stands |
+| `npx -y @taifoon/omniston grade [decision-id]` | the newest graded jobs on Taifoon, or one grade with its checks |
+
+With no verb it prices and checks an order both ways. Add `--json` for the answer alone. `check` exits 2 when an order must not be signed.
+The network fee on TON is paid in Gram and is shown apart from the cost.
+
+## What `check` reads
+
+[Omniston](https://ston.fi) finds the price and builds the order. Before a wallet signs, `check` reads the order back from its bytes:
+
+| From TON | From Base |
+|---|---|
+| it is one message | it is for Base |
+| the amount you give | your account is the one that gives |
+| the amount the other side must fund | the token you give |
+| the token and the network you receive on | the amount you give |
+| the account that receives | the amount the other side must fund |
+| the hash of your secret | the signature also covers the account and the hash |
+| the money returns to you when the order does not run | the account that receives |
+| the quote it belongs to | the hash of your secret |
+
+An order runs only against a secret. `secretOf()` makes one on your side, and the service is given its hash alone. Release the secret only
+after you have read on the chain yourself that your side is funded: the status that `follow` shows is the service's word, not a proof.
+
+## As a library
+
+```js
+import { quote, secretOf, build, checkOrder, unitsOf } from '@taifoon/omniston';
+
+const q = await quote('ton', unitsOf('ton', '100'));     // the best live price
+const { secret, hash } = secretOf();                      // keep the secret
+const want = { owner, recipient, hash };                  // your wallet on TON (raw form), your account on Base (lower case)
+const order = await build(q, want);                       // what your wallet would sign
+const safe = checkOrder(q, want, order).every((c) => c.ok);
+```
+
+## The Taifoon packages
+
+| Package | What it does |
+|---|---|
+| [`@taifoon/starknet`](https://www.npmjs.com/package/@taifoon/starknet) | pay, grade and prove on Starknet |
+| [`@taifoon/avalanche`](https://www.npmjs.com/package/@taifoon/avalanche) | pay, grade and prove on Avalanche C-Chain |
+| [`@taifoon/incentiv`](https://www.npmjs.com/package/@taifoon/incentiv) | pay, grade and prove on Incentiv |
+| [`@taifoon/cli`](https://www.npmjs.com/package/@taifoon/cli) | the whole Taifoon coordination layer in a terminal |
+
+The networks and tokens are vendored from Taifoon's coord language into [`coord-lang/omniston.json`](coord-lang/omniston.json). The words
+the CLI prints live in [`src/words.json`](src/words.json). `npm test` runs offline on recorded orders; `npm run test:live` reads the live service.
+
+MIT licensed.

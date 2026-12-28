@@ -1,0 +1,21 @@
+{
+  "generated_from": "coord lang/gen/settle-rule.json (pay_tokens), by scripts/vendor.mjs; never edit by hand",
+  "sides": {
+    "ton": {
+      "network": "tvm:-239",
+      "token": {
+        "symbol": "USDT",
+        "address": "0:b113a994b5024a16719f69139328eb759596c38a25f59028b146fecdc3621dfe",
+        "decimals": 6
+      }
+    },
+    "base": {
+      "network": "eip155:8453",
+      "token": {
+        "symbol": "USDC",
+        "address": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+        "decimals": 6
+      }
+    }
+  }
+}
