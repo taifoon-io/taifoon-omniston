@@ -263,6 +263,42 @@ async function fundedOnBase({ hash, recipient, arrives = 0n, block, now = Date.n
   return { state: unsure ? 'unknown' : 'absent' };
 }
 
+/** the event of the contract on Base when a side takes an order from Base and its USDC is locked */
+const LOCKED = '0x1140dcf80f027f65ebd1c2e98c33e3ebf7ef025d944a079256037cd55271bf98'; const TRANSFER = topic('Transfer(address,address,uint256)');
+/** the USDC a receipt moved, as [from, to, amount] */
+const moved = (receipt) => receipt.logs.filter((l) => l.address.toLowerCase() === SIDES.base.token.address && l.topics[0] === TRANSFER).map((l) => [addr(l.topics[1].slice(2)), addr(l.topics[2].slice(2)), BigInt(l.data)]);
+/** the words of that event: the order's own hash is word 2, then the secret's hash, the owner, the taker, the token and the amount */
+const isLock = (l, { hash, owner, units }) => { const at = (i) => l.data.slice(2 + 64 * i, 66 + 64 * i); return l.address.toLowerCase() === BASE_CONTRACT && l.topics[0] === LOCKED && at(3) === hash && addr(at(4)) === owner && addr(at(6)) === SIDES.base.token.address && BigInt(`0x${at(7)}`) === units; };
+/** where one provider finds the lock of an order and its end: only transactions to read, no proof yet */
+async function findLock(want, io) {
+  const [tip] = want.block ? [want.block] : await baseRpc([['eth_blockNumber']], io); const head = Number(tip); const hexOf = (n) => `0x${Math.max(0, n).toString(16)}`;
+  const pages = await baseRpc(Array.from({ length: PAGES }, (_, i) => ['eth_getLogs', { address: BASE_CONTRACT, topics: [LOCKED], fromBlock: hexOf(head - (i + 1) * PAGE + 1), toBlock: hexOf(head - i * PAGE) }]), io);
+  const l = pages.flat().find((x) => isLock(x, want)); if (!l) return { opened: null, closed: null };
+  const [receipt] = await baseRpc([['eth_getTransactionReceipt', l.transactionHash]], io); const position = positionIn(receipt, want); const from = Number(l.blockNumber);
+  const ends = await baseRpc([0, 1].filter((i) => from + i * PAGE <= head).map((i) => ['eth_getLogs', { address: position, fromBlock: hexOf(from + i * PAGE), toBlock: hexOf(Math.min(head, from + (i + 1) * PAGE - 1)) }]), io);
+  return { opened: l.transactionHash, closed: ends.flat().find((x) => [SIG.paid, SIG.cancelled].includes(x.topics[0]))?.transactionHash ?? null };
+}
+const positionIn = (receipt, { owner, units }) => moved(receipt).find(([from, , n]) => from === owner && n === units)?.[1] ?? fail('base_unread');
+/** what one provider's own receipts say about that lock */
+async function readLock({ opened, closed }, want, io) {
+  const [first, last] = await baseRpc([opened, ...(closed ? [closed] : [])].map((h) => ['eth_getTransactionReceipt', h]), io);
+  if (first?.status !== '0x1' || !first.logs.some((l) => isLock(l, want))) return { state: 'foreign' };
+  const position = positionIn(first, want); const base = { position, transaction: opened }; const over = last?.status === '0x1' && last.logs.some((l) => l.address.toLowerCase() === position && [SIG.paid, SIG.cancelled].includes(l.topics[0]));
+  if (!over) return { state: 'locked', ...base };
+  return { state: moved(last).some(([from, to, n]) => from === position && to === want.owner && n === want.units) ? 'returned' : 'ended', ...base, ended_by: closed };
+}
+/**
+ * Where the USDC of an order from Base is: `absent` (no side took the order in the last quarter of an hour, so the USDC never left its wallet for
+ * it), `locked`, `returned` (the whole amount is back with its owner), `ended` (it was paid on), or `unknown`. Any provider may find the lock;
+ * `quorum` of them have to read the same from its receipts, or, for `absent`, to find nothing.
+ */
+export async function lockOnBase({ hash, owner, units, block }, { rpcs = SIDES.base.rpcs, quorum = SIDES.base.quorum, send } = {}) {
+  const want = { hash, owner, units: BigInt(units), block }; const answers = async (f) => (await Promise.allSettled(rpcs.map((rpc) => f({ rpc, send })))).filter((r) => r.status === 'fulfilled').map((r) => r.value);
+  const found = await answers((io) => findLock(want, io)); const opened = found.find((f) => f.opened)?.opened; if (!opened) return { state: found.length >= quorum ? 'absent' : 'unknown' };
+  const closed = found.find((f) => f.opened === opened && f.closed)?.closed ?? null; const said = await answers((io) => readLock({ opened, closed }, want, io));
+  const same = said.filter((r) => r.state !== 'foreign' && said.filter((o) => o.state === r.state && o.position === r.position).length >= quorum); return same.length ? { ...same[0], providers: same.length } : { state: 'unknown' };
+}
+
 // ── the side on TON, read by two indexes ──
 /** the USDT wallet of Omniston's contract on TON: a lock of any other token comes from another wallet */
 const TON_USDT_WALLET = '0:4d8c50cd4eabdb281c584edb5464dd8af5bc2c10e2ae01dadf787339c5368a4c';
