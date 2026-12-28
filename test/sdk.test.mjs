@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { Address, Cell, loadMessage } from '@ton/core';
+import { Address, beginCell, Cell, loadMessage } from '@ton/core';
 import { accountOf, checkOrder, quote, returnMessage, secretOf, SIDES, unitsOf } from '../src/index.mjs';
 
 const big = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, /^\d+n$/.test(v) ? BigInt(v.slice(0, -1)) : v]));
@@ -24,13 +24,31 @@ test('an order that says anything else fails the check of that field', () => {
 
 test('changed or missing bytes never pass', () => {
   const [ton, base] = ORDERS;
-  assert.ok(failed(ton, {}, {}, { messages: [] }).length === 8); assert.ok(failed(ton, {}, {}, { messages: [{ payload: 'zz' }] }).length >= 7);
+  assert.ok(failed(ton, {}, {}, { messages: [] }).length === 9); assert.ok(failed(ton, {}, {}, { messages: [{ payload: 'zz' }] }).length >= 8);
   assert.ok(failed(ton, {}, {}, { messages: [...ton.built.messages, ...ton.built.messages] }).includes('one_message'));
   const ext = Buffer.from(base.built.order_extension, 'base64'); ext[ext.length - 1] ^= 1;
   assert.deepEqual(failed(base, {}, {}, { ...base.built, order_extension: ext.toString('base64') }), ['signature_covers_extension']);
-  assert.ok(failed(base, {}, {}, {}).length === 8);
+  assert.ok(failed(base, {}, {}, {}).length === 9);
 });
 
+/** a cell again, with `bits` put in at `at` and some of its refs replaced */
+const recut = (c, { at = 0, bits = null, refs = {} }) => { const s = c.beginParse(); let b = beginCell(); if (bits) { b = b.storeBits(s.loadBits(at)).storeBits(bits); s.skip(bits.length); } b = b.storeBits(s.loadBits(s.remainingBits)); c.refs.forEach((r, i) => { b = b.storeRef(refs[i] ?? r); }); return b.endCell(); };
+test('an order that sends the money elsewhere, or releases it by other code, fails the contract check', () => {
+  const [ton, base] = ORDERS; const m = ton.built.messages[0]; const root = Cell.fromHex(m.payload); const order = root.refs[0]; const other = beginCell().storeUint(7, 32).endCell();
+  const sent = (cell) => failed(ton, {}, {}, { messages: [{ ...m, payload: cell.toBoc().toString('hex') }] });
+  const s = root.beginParse(); s.skip(96); s.loadCoins(); const at = root.bits.length - s.remainingBits; const elsewhere = beginCell().storeAddress(Address.parse(`0:${'6'.repeat(64)}`)).endCell().bits;
+  assert.deepEqual(sent(recut(root, { at, bits: elsewhere })), ['contract']);
+  assert.deepEqual(sent(recut(root, { refs: { 0: recut(order, { refs: { 1: other } }) } })), ['contract']);
+  const [terms] = order.refs; assert.deepEqual(sent(recut(root, { refs: { 0: recut(order, { refs: { 0: recut(terms, { refs: { 0: recut(terms.refs[0], { refs: { 0: other } }) } }) } }) } })), ['contract']);
+  const typed = JSON.parse(base.built.typed_data); typed.domain.verifyingContract = `0x${'6'.repeat(40)}`; assert.deepEqual(failed(base, {}, {}, { ...base.built, typed_data: JSON.stringify(typed) }), ['contract']);
+});
+test('a field of an order from Base counts only at its own place', () => {
+  const [, base] = ORDERS; const ext = Buffer.from(base.built.order_extension, 'base64'); const changed = (f) => { const e = Buffer.from(ext); return failed(base, {}, {}, { ...base.built, order_extension: (f(e) ?? e).toString('base64') }).filter((c) => c !== 'signature_covers_extension'); };
+  const at = (hex) => ext.indexOf(Buffer.from(hex, 'hex')); const hash = at(base.want.hash); const recipient = at(base.want.recipient.slice(2));
+  assert.deepEqual(changed((e) => { e.fill(7, hash, hash + 32); return Buffer.concat([e, Buffer.from(base.want.hash, 'hex')]); }), ['hash'], 'our hash further back does not count');
+  assert.deepEqual(changed((e) => { e.fill(7, recipient, recipient + 32); return Buffer.concat([e, Buffer.from(base.want.recipient.slice(2), 'hex')]); }), ['recipient']);
+  assert.deepEqual(changed((e) => { e.writeUInt32BE(1, 32 + e.subarray(32).indexOf(Buffer.from('0000012c000000f0', 'hex'))); }), ['contract'], 'other times');
+});
 test('accounts and amounts are read in one form, or not at all', () => {
   assert.equal(accountOf('ton', 'EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs'), SIDES.ton.token.address);
   assert.deepEqual([accountOf('ton', '0x1'), accountOf('base', 'EQ'), accountOf('base', undefined)], [null, null, null]);

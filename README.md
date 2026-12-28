@@ -17,7 +17,7 @@ No sign-up, no API key. The package holds no key, signs nothing and sends nothin
 | `npx -y @taifoon/omniston quote 100` | the live price of moving 100 USDT from TON to Base, and what arrives |
 | `npx -y @taifoon/omniston quote 100 --from base` | the same, from Base to TON |
 | `npx -y @taifoon/omniston costs` | the cost for five sizes, as a share of the amount |
-| `npx -y @taifoon/omniston check 100 --owner <ton-address> --recipient <base-address>` | an order built by the live service, and eight checks of its bytes |
+| `npx -y @taifoon/omniston check 100 --owner <ton-address> --recipient <base-address>` | an order built by the live service, and nine checks of its bytes |
 | `npx -y @taifoon/omniston follow <quote-id> --owner <address>` | where an order stands |
 | `npx -y @taifoon/omniston funded <hash> --recipient <address>` | whether your side, on Base or on TON, is funded, read from the chain by two providers or more |
 | `npx -y @taifoon/omniston return <lock-transaction>` | the message that ends an order on TON which did not run and pays its owner back |
@@ -34,6 +34,7 @@ The network fee on TON is paid in Gram and is shown apart from the cost.
 | From TON | From Base |
 |---|---|
 | it is one message | it is for Base |
+| the money goes to Omniston's own contract and is released by its own code | it names Omniston's own contracts and their own times |
 | the amount you give | your account is the one that gives |
 | the amount the other side must fund | the token you give |
 | the token and the network you receive on | the amount you give |
@@ -53,7 +54,8 @@ relies on that side to finish it: start with amounts you can afford to wait for.
 An order from TON that does not run ends after about five minutes. The money does not come back by itself: `return` finds
 your order from the transaction that locked the USDT and gives you the message for its contract. Anyone may send it, no signature is needed, and the money can only go to the wallet that opened the order.
 
-An order from Base is a signature. It runs only if your wallet has approved the USDC to the contract the order names (`verifyingContract`).
+An order from Base is a signature. It runs only if your wallet has approved the USDC to the contract the order names.
+`check --from base --owner <your-address>` reads whether it has, and gives you the call that approves exactly this amount.
 Until the other side takes the order, your USDC stays in your wallet. If it takes the USDC and then stops, you cannot fetch it back yourself:
 the other side returns it after four minutes, or a holder of the order contract's access token does after five.
 

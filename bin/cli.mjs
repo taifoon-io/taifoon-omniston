@@ -3,7 +3,7 @@
 // nothing and sends nothing. Every word it prints comes from src/words.json.
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { SIDES, accountOf, build, checkOrder, coord, follow, funded, orderOf, other, quote, returnMessage, secretOf, unitsOf } from '../src/index.mjs';
+import { SIDES, accountOf, build, checkOrder, coord, follow, funded, orderOf, other, quote, returnMessage, secretOf, unitsOf, wallet } from '../src/index.mjs';
 
 const W = JSON.parse(readFileSync(new URL('../src/words.json', import.meta.url), 'utf8'));
 const COORD = process.env.TAIFOON_COORD ?? 'https://coord.taifoon.dev';
@@ -33,8 +33,9 @@ async function checked(side, amount) {
   const { hash } = secretOf(); // the secret is dropped here: an order checked this way can never be released
   const want = { owner: account(side, flag('owner'), () => nobody(side)), recipient: account(to, flag('recipient'), () => nobody(to)), hash };
   const q = await quote(side, units); const checks = checkOrder(q, want, await build(q, want)); const bad = checks.filter((c) => !c.ok);
-  return { out: { ...shown(q), owner: want.owner, recipient: want.recipient, checks }, refused: bad.length > 0,
-    last: bad.length ? fill(W.last.check_bad, { failed: bad.map((c) => c.check).join(', ') }) : fill(W.last.check_ok, { passed: checks.length, checks: checks.length }) };
+  const w = side === 'base' && flag('owner') && !bad.length ? await wallet({ owner: want.owner, units }) : null; const own = w && (w.holds === undefined ? w : { ...w, holds: money(side, w.holds), approved: money(side, w.approved) });
+  return { out: { ...shown(q), owner: want.owner, recipient: want.recipient, checks, ...(own ? { wallet: own } : {}) }, refused: bad.length > 0,
+    last: w && w.state !== 'ready' ? fill(W.last[`wallet_${w.state}`], { passed: checks.length }) : bad.length ? fill(W.last.check_bad, { failed: bad.map((c) => c.check).join(', ') }) : fill(W.last.check_ok, { passed: checks.length, checks: checks.length }) };
 }
 
 /** each verb answers { out, last, refused? }: the JSON a script reads, the one line a person shares, and exit 2 when an order must not be signed */

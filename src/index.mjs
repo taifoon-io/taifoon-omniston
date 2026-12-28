@@ -76,25 +76,41 @@ export function checkOrder(q, { owner, recipient, hash }, built) {
   const read = (f) => { try { return f(); } catch { return null; } }; // reason: bytes of another shape hold nothing to check, so every check of them fails
   if (q.from === 'ton') {
     const o = built.messages?.length === 1 ? read(() => tonOrder(built.messages[0].payload)) : null;
-    say('one_message', built.messages?.length === 1);
+    say('one_message', built.messages?.length === 1); say('contract', o?.to === TON_CONTRACT && o.code === ORDER_CODE && o.condition === ORDER_CONDITION);
     say('gives', o?.gives === q.gives); say('funds', o?.funds === q.funds); say('token', o?.token === SIDES.base.token.address && o?.chain === 8453n);
     say('recipient', o?.recipient === recipient); say('hash', o?.hash === hash); say('returns_to_owner', Boolean(o) && o.owners.every((a) => a === owner)); say('quote', o?.quote_id === q.quote_id);
     return out;
   }
   const t = read(() => JSON.parse(built.typed_data)); const m = t?.message ?? {}; const ext = Buffer.from(built.order_extension ?? '', 'base64'); const low = (v) => String(v ?? '').toLowerCase();
+  const e = read(() => orderExtension(ext)); say('contract', low(t?.domain?.verifyingContract) === BASE_ORDERS && e?.contract === BASE_CONTRACT && e.times === BASE_TIMES);
   say('network', Number(t?.domain?.chainId) === Number(SIDES.base.network.split(':')[1])); say('owner', low(m.maker) === owner); say('token', low(m.makerAsset) === SIDES.base.token.address);
   say('gives', String(m.makingAmount) === String(q.gives)); say('funds', String(m.takingAmount) === String(q.funds));
   // the order's salt carries the hash of the extension, so a signature on the order also fixes the recipient and the secret's hash
   say('signature_covers_extension', ext.length > 0 && read(() => (BigInt(m.salt) & ((1n << 160n) - 1n)) === BigInt(`0x${Buffer.from(keccak_256(ext)).subarray(12).toString('hex')}`)));
-  say('recipient', ext.includes(Buffer.from(recipient.slice(2), 'hex'))); say('hash', ext.includes(Buffer.from(hash, 'hex')));
+  say('recipient', e?.recipient === recipient && e.token === SIDES.ton.token.address); say('hash', e?.hash === hash);
   return out;
+}
+
+/** the 1inch order contract on Base that a signed order names, and that the USDC is approved to */
+export const BASE_ORDERS = '0xe7405facdedb2512e91f2886bdff13231343af5e';
+/** when a position of an order from Base may be paid out and returned, for both sides: other times could hold the money for longer */
+const BASE_TIMES = '000000b400000078000000010000012c000000f00000007800000001';
+/** the code of an order on TON and the condition it releases the USDT on, as the hashes of their cells: every order carries both, so another code could release it to anybody */
+const ORDER_CODE = '9e77cb9e8fd7406d4e85e5f57378eb51e51b862424cf988306c783d50ade697a'; const ORDER_CONDITION = 'f6edbc76e6fbcd6bac573cb942401a3d9198ee9605f9403b0f5c8081259210e5';
+
+/** what the signed extension of an order from Base says, each field read at its own place: eight offsets, then the parts they end (pure) */
+function orderExtension(ext) {
+  const end = (i) => ext.readUInt32BE(28 - 4 * i); const body = ext.subarray(32); const post = body.subarray(end(6), end(7)); const rest = body.subarray(end(7)); const last = post.subarray(-160); const hex = (b) => b.toString('hex');
+  need(end(6) === end(5) && post.length >= 180, 'no_escrow'); // nothing else is called before the escrow opens
+  return { contract: `0x${hex(post.subarray(0, 20))}`, hash: hex(last.subarray(0, 32)), times: hex(last.subarray(-28)), token: `${rest[0]}:${hex(rest.subarray(1, 33))}`, recipient: `${rest[33]}:${hex(rest.subarray(34, 66))}` };
 }
 
 /** the fields of a TON order, by their place in its cells */
 export function tonOrder(payload) {
   const root = Cell.fromHex(payload); const s = root.beginParse(); need(s.loadUint(32) === 0x0f8a7ea5, 'not_a_transfer'); s.skip(64);
-  const gives = s.loadCoins(); s.loadAddress(); const response = s.loadAddress().toRawString();
-  const { owners, ...terms } = orderTerms(root.refs[0]); return { gives, ...terms, owners: [response, ...owners] };
+  const gives = s.loadCoins(); const to = s.loadAddress().toRawString(); const response = s.loadAddress().toRawString();
+  const order = root.refs[0]; const { owners, ...terms } = orderTerms(order); const cell = (c) => c.hash().toString('hex');
+  return { to, code: cell(order.refs[1]), condition: cell(order.refs[0].refs[0].refs[0]), gives, ...terms, owners: [response, ...owners] };
 }
 /** the terms of a cross-chain order's own cell, as the wallet sends it and as the service's contract takes it (pure) */
 function orderTerms(order) {
@@ -159,7 +175,7 @@ export async function coord(path) {
 export const BASE_CONTRACT = '0xaca3e2f9b61a44892926bc6c3e104192e7d1c3cd';
 const topic = (sig) => `0x${Buffer.from(keccak_256(sig)).toString('hex')}`;
 const TERMS = '(bytes32,bytes32,uint256,uint256,uint256,uint256,uint256,uint256,bytes)';
-const SIG = { created: topic('DstEscrowCreated(address,bytes32,uint256)'), paid: topic('EscrowWithdrawal(bytes32)'), cancelled: topic('EscrowCancelled()'), address: topic(`addressOfEscrowDst(${TERMS})`).slice(0, 10), balance: topic('balanceOf(address)').slice(0, 10) };
+const SIG = { created: topic('DstEscrowCreated(address,bytes32,uint256)'), paid: topic('EscrowWithdrawal(bytes32)'), cancelled: topic('EscrowCancelled()'), address: topic(`addressOfEscrowDst(${TERMS})`).slice(0, 10), balance: topic('balanceOf(address)').slice(0, 10), allowance: topic('allowance(address,address)').slice(0, 10), approve: topic('approve(address,uint256)').slice(0, 10) };
 const word = (n) => BigInt(n).toString(16).padStart(64, '0'); const addr = (w) => `0x${w.slice(24)}`; const PAGE = 900; const PAGES = 5; // blocks of 0.2 s: a page is the 180 s a position lives, five are a quarter of an hour; some providers read at most 1,000 at once
 
 async function baseRpc(calls, { rpc, send = fetch }) {
@@ -167,6 +183,18 @@ async function baseRpc(calls, { rpc, send = fetch }) {
     const r = await send(rpc, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), signal: AbortSignal.timeout(20_000) });
     const j = await r.json(); return j.error || j.result === undefined ? fail('base_unread') : j.result;
   }));
+}
+
+/**
+ * Whether a wallet can fill its order from Base: `ready`, `no_money`, `no_approval`, or `unknown` when too few providers agree. An order from Base is
+ * only a signature, so without the approval it never runs. `approve` is the call that gives it, for exactly this amount; you send it yourself.
+ */
+export async function wallet({ owner, units }, { rpcs = SIDES.base.rpcs, quorum = SIDES.base.quorum, send } = {}) {
+  const token = SIDES.base.token.address; const call = (data) => ['eth_call', { to: token, data }, 'latest']; const approve = { to: token, data: `${SIG.approve}${word(BASE_ORDERS)}${word(units)}` };
+  const said = (await Promise.allSettled(rpcs.map((rpc) => baseRpc([call(`${SIG.balance}${word(owner)}`), call(`${SIG.allowance}${word(owner)}${word(BASE_ORDERS)}`)], { rpc, send })))).filter((r) => r.status === 'fulfilled')
+    .map(({ value: [holds, approved] }) => ({ state: BigInt(holds) < units ? 'no_money' : BigInt(approved) < units ? 'no_approval' : 'ready', holds: BigInt(holds), approved: BigInt(approved) }));
+  const same = said.filter((r) => said.filter((o) => o.state === r.state && o.holds === r.holds && o.approved === r.approved).length >= quorum);
+  return same.length ? { ...same[0], ...(same[0].state === 'no_approval' ? { approve } : {}), providers: same.length } : { state: 'unknown' };
 }
 
 /** the terms of a position on Base as its transaction carries them: the eight words from the order's hash on, then the fees (pure) */

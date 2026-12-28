@@ -1,0 +1,16 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { BASE_ORDERS, SIDES, wallet } from '../src/index.mjs';
+
+const OWNER = `0x${'2'.repeat(40)}`; const word = (n) => `0x${BigInt(n).toString(16).padStart(64, '0')}`;
+/** three providers; each says [what the wallet holds, what it approved], or null when it fails */
+const ask = (...said) => wallet({ owner: OWNER, units: 25n }, { rpcs: ['0', '1', '2'], quorum: 2, send: async (rpc, { body }) => { const s = said[rpc]; const { params: [{ data }] } = JSON.parse(body); return { json: async () => (s ? { result: word(data.startsWith('0x70a08231') ? s[0] : s[1]) } : { error: {} }) }; } });
+
+test('ready only with the money and the approval, as two providers read them', async () => {
+  assert.equal((await ask([25, 25], [25, 25], null)).state, 'ready'); assert.equal((await ask([24, 25], [24, 25], [24, 25])).state, 'no_money');
+  assert.deepEqual(await ask([25, 25], null, null), { state: 'unknown' }); assert.deepEqual(await ask([25, 25], [25, 0], null), { state: 'unknown' });
+});
+test('a missing approval comes with the call that gives it: the order contract, this amount, no more', async () => {
+  const w = await ask([25, 24], [25, 24], [25, 24]); assert.equal(w.state, 'no_approval'); assert.equal(w.approve.to, SIDES.base.token.address);
+  assert.equal(w.approve.data, `0x095ea7b3${BASE_ORDERS.slice(2).padStart(64, '0')}${word(25).slice(2)}`);
+});
