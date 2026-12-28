@@ -3,6 +3,8 @@
 ## 0.2.0
 
 - `return` gives the message that ends an order on TON which did not run and pays its owner back.
+- `funded` looks back a quarter of an hour. It looked back three minutes, because a block on Base takes 0.2 seconds, not 2.
+- `funded` also says whether the position is `posted` to Ethereum.
 
 ## 0.1.0
 

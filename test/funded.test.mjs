@@ -36,3 +36,13 @@ test('one provider alone never makes it funded, and two carry it when the third 
   const two = await ask(BEFORE, { a: open(), b: open(), c: () => null }); assert.deepEqual([two.state, two.providers], ['funded', 2]);
   const search = (m, p, x) => (m === 'eth_getLogs' ? null : open()(m, p, x)); const found = await ask(BEFORE, { a: open(), b: search, c: search }); assert.deepEqual([found.state, found.providers], ['funded', 3]);
 });
+test('posted only when two providers see its block posted to Ethereum', async () => {
+  const early = (m, p, x) => (m === 'eth_getBlockByNumber' && p[0] === 'safe' ? { ...x, number: '0x1' } : open()(m, p, x)); const at = async (lies) => { const f = await ask(BEFORE, lies); return [f.state, f.posted]; };
+  assert.deepEqual(await at({ all: open() }), ['funded', true]); assert.deepEqual(await at({ all: early }), ['funded', false]);
+  assert.deepEqual(await at({ a: open(), b: early, c: early }), ['funded', false]);
+});
+test('the search covers a quarter of an hour without a gap, in pages a public provider answers', async () => {
+  const asked = []; await ask({ hash: 'ab'.repeat(32) }, { all: (m, p, x) => { if (m === 'eth_getLogs') asked.push([Number(p[0].fromBlock), Number(p[0].toBlock)]); return x; } });
+  const pages = [...new Set(asked.map(String))].map((x) => x.split(',').map(Number)).sort((a, b) => a[0] - b[0]); // each provider asks the same pages
+  assert.ok(pages.every(([a, b], i) => b - a < 1_000 && (i === 0 || a === pages[i - 1][1] + 1))); assert.ok(pages.at(-1)[1] - pages[0][0] + 1 >= 4_500);
+});

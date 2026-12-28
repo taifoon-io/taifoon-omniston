@@ -46,6 +46,10 @@ An order runs only against a secret. `secretOf()` makes one on your side, and th
 once your side is funded: for USDC on Base `funded` reads that from the chain, while the status that `follow` shows is the service's word.
 Whoever knows the secret earlier can have your money released first.
 
+After the secret is out, the USDC on Base is paid to you by the side that funded it, or in the position's last minute by a holder of the
+order contract's access token. You cannot collect it yourself, and after about three minutes the other side can take it back. So an order
+relies on that side to finish it: start with amounts you can afford to wait for.
+
 An order from TON that does not run ends after about five minutes. The money does not come back by itself: `return` gives you the
 message for the order's contract. Anyone may send it, no signature is needed, and the money can only go to the wallet that opened the order.
 

@@ -26,7 +26,7 @@
     "side_paid": "→ paid: {arrives} reached you, by {providers} providers",
     "side_ended": "→ over: this side ended without paying; keep the secret",
     "side_empty": "→ not funded: the position holds less than it promises; keep the secret",
-    "side_absent": "→ not funded: nothing is locked for you under this hash in the last half hour; keep the secret",
+    "side_absent": "→ not funded: nothing is locked for you under this hash in the last quarter of an hour; keep the secret",
     "side_unknown": "→ not known: too few providers agree; keep the secret and ask again",
     "return": "→ send this message to any TON node: once the order's time is over, its whole amount goes back to the wallet that opened it"
   },

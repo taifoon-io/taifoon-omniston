@@ -128,7 +128,7 @@ export const BASE_CONTRACT = '0xaca3e2f9b61a44892926bc6c3e104192e7d1c3cd';
 const topic = (sig) => `0x${Buffer.from(keccak_256(sig)).toString('hex')}`;
 const TERMS = '(bytes32,bytes32,uint256,uint256,uint256,uint256,uint256,uint256,bytes)';
 const SIG = { created: topic('DstEscrowCreated(address,bytes32,uint256)'), paid: topic('EscrowWithdrawal(bytes32)'), cancelled: topic('EscrowCancelled()'), address: topic(`addressOfEscrowDst(${TERMS})`).slice(0, 10), balance: topic('balanceOf(address)').slice(0, 10) };
-const word = (n) => BigInt(n).toString(16).padStart(64, '0'); const addr = (w) => `0x${w.slice(24)}`; const LOOKBACK = 900; // blocks of 2 s: half an hour, and an order lives minutes; some providers read at most 1,000 at once
+const word = (n) => BigInt(n).toString(16).padStart(64, '0'); const addr = (w) => `0x${w.slice(24)}`; const PAGE = 900; const PAGES = 5; // blocks of 0.2 s: a page is the 180 s a position lives, five are a quarter of an hour; some providers read at most 1,000 at once
 
 async function baseRpc(calls, { rpc, send = fetch }) {
   return Promise.all(calls.map(async ([method, ...params]) => {
@@ -150,10 +150,10 @@ export function termsOf(input, hash, time) {
 /** every position opened under the hash, with the transaction that closed it if one did; one provider's word, so only a hint where to look */
 async function positionsOf(hash, block, io) {
   const [tip] = block ? [block] : await baseRpc([['eth_blockNumber']], io); const head = Number(tip); const hexOf = (n) => `0x${Math.max(0, n).toString(16)}`;
-  const [logs] = await baseRpc([['eth_getLogs', { address: BASE_CONTRACT, topics: [SIG.created], fromBlock: hexOf(head - LOOKBACK), toBlock: hexOf(head) }]], io);
-  return Promise.all(logs.filter((l) => l.data.slice(66, 130) === hash).map(async (l) => {
+  const pages = await baseRpc(Array.from({ length: PAGES }, (_, i) => ['eth_getLogs', { address: BASE_CONTRACT, topics: [SIG.created], fromBlock: hexOf(head - (i + 1) * PAGE + 1), toBlock: hexOf(head - i * PAGE) }]), io);
+  return Promise.all(pages.flat().filter((l) => l.data.slice(66, 130) === hash).map(async (l) => {
     const position = addr(l.data.slice(2, 66));
-    const [after] = await baseRpc([['eth_getLogs', { address: position, fromBlock: l.blockNumber, toBlock: hexOf(block ? Number(l.blockNumber) + LOOKBACK : head) }]], io);
+    const [after] = await baseRpc([['eth_getLogs', { address: position, fromBlock: l.blockNumber, toBlock: hexOf(block ? Number(l.blockNumber) + PAGE : Math.min(head, Number(l.blockNumber) + PAGE)) }]], io);
     return { position, opened: l.transactionHash, closed: after.find((x) => [SIG.paid, SIG.cancelled].includes(x.topics[0]))?.transactionHash ?? null };
   }));
 }
@@ -162,7 +162,7 @@ async function positionsOf(hash, block, io) {
 async function readPosition({ position, opened, closed }, { hash, recipient, arrives, now }, io) {
   const [tx, receipt, end] = await baseRpc([['eth_getTransactionByHash', opened], ['eth_getTransactionReceipt', opened], ...(closed ? [['eth_getTransactionReceipt', closed]] : [])], io);
   if (receipt?.status !== '0x1' || !receipt.logs.some((l) => l.address.toLowerCase() === BASE_CONTRACT && l.topics[0] === SIG.created && addr(l.data.slice(2, 66)) === position && l.data.slice(66, 130) === hash)) return { state: 'foreign' };
-  const [block] = await baseRpc([['eth_getBlockByNumber', receipt.blockNumber, false]], io);
+  const [block, safe] = await baseRpc([['eth_getBlockByNumber', receipt.blockNumber, false], ['eth_getBlockByNumber', 'safe', false]], io);
   const t = termsOf(tx.input.slice(2), hash, Number(block.timestamp));
   // the hash is public once the order is, so anyone can open a position under it: one with other terms is somebody else's
   if (!t || t.token !== SIDES.base.token.address || t.recipient !== recipient.toLowerCase() || t.arrives < BigInt(arrives)) return { state: 'foreign' };
@@ -170,13 +170,15 @@ async function readPosition({ position, opened, closed }, { hash, recipient, arr
   if (addr(derived.slice(2)) !== position) return { state: 'foreign' };
   const { data: _data, ...terms } = t; const done = (sig) => end?.status === '0x1' && end.logs.some((l) => l.address.toLowerCase() === position && l.topics[0] === sig);
   const state = done(SIG.paid) ? 'paid' : done(SIG.cancelled) || t.ends_at <= now ? 'ended' : BigInt(held) >= t.funds ? 'funded' : 'empty';
-  return { state, position, transaction: opened, ...terms };
+  return { state, position, transaction: opened, posted: Number(safe.number) >= Number(receipt.blockNumber), ...terms };
 }
 
 /**
  * Whether the side on Base is funded for the hash of your secret. Any provider may say where a position is; `quorum` of them have to read the
  * same one in the same state. Release the secret only on `funded`, and only with time left before `ends_at`: every other answer, `unknown`
- * included, is no reason to release it. `paid` and `ended` are over; `absent`: no position of yours in the last half hour.
+ * included, is no reason to release it. `paid` and `ended` are over; `absent`: no position of yours in the last quarter of an hour.
+ * `posted`: `quorum` of them also see its block posted to Ethereum; before that Base's own operator could still drop it. The position pays you
+ * only when the side that funded it, or in its last minute a holder of the contract's access token, takes that step: you cannot do it yourself.
  */
 export async function funded({ hash, recipient, arrives = 0n, block, now = Date.now() / 1000 }, { rpcs = SIDES.base.rpcs, quorum = SIDES.base.quorum, send } = {}) {
   const found = (await Promise.allSettled(rpcs.map((rpc) => positionsOf(hash, block, { rpc, send })))).filter((r) => r.status === 'fulfilled').map((r) => r.value);
@@ -186,7 +188,7 @@ export async function funded({ hash, recipient, arrives = 0n, block, now = Date.
   for (const c of at.values()) {
     const said = (await Promise.allSettled(rpcs.map((rpc) => readPosition(c, { hash, recipient, arrives, now }, { rpc, send })))).filter((r) => r.status === 'fulfilled').map((r) => r.value);
     const same = said.filter((r) => r.state !== 'foreign' && said.filter((o) => o.state === r.state && o.ends_at === r.ends_at).length >= quorum);
-    if (same.length) return { ...same[0], providers: same.length };
+    if (same.length) return { ...same[0], posted: same.filter((r) => r.posted).length >= quorum, providers: same.length };
     if (said.filter((r) => r.state === 'foreign').length < quorum) unsure = true;
   }
   return { state: unsure ? 'unknown' : 'absent' };

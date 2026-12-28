@@ -56,7 +56,7 @@ const verbs = {
     const hash = /^(0x)?([0-9a-f]{64})$/i.exec(pos[1] ?? '')?.[2].toLowerCase() ?? refuse('no_hash'); if (!flag('recipient')) refuse('no_recipient');
     const arrives = flag('arrives') === undefined ? 0n : amountOf('base', flag('arrives')); const f = await funded({ hash, recipient: account('base', flag('recipient')), arrives });
     const left = f.ends_at ? Math.max(0, Math.round(f.ends_at - Date.now() / 1000)) : 0;
-    const out = f.position ? { state: f.state, arrives: money('base', f.arrives), ends_at: new Date(f.ends_at * 1000).toISOString(), position: f.position, transaction: f.transaction, providers: f.providers } : f;
+    const out = f.position ? { state: f.state, arrives: money('base', f.arrives), ends_at: new Date(f.ends_at * 1000).toISOString(), position: f.position, transaction: f.transaction, posted: f.posted, providers: f.providers } : f;
     return { out, refused: f.state !== 'funded', last: fill(W.last[`side_${f.state}`], { arrives: out.arrives, left, providers: f.providers }) };
   },
   async return() { const order = account('ton', pos[1] ?? refuse('no_order')); return { out: { order, message: returnMessage(order) }, last: W.last.return }; },
