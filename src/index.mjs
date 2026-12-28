@@ -107,7 +107,7 @@ function orderTerms(order) {
 
 /** Omniston's contract on TON: it takes the USDT and opens one contract per order */
 export const TON_CONTRACT = '0:f26cef3c97696bac09802d152aa6680413fb6ec64e75d05e18778c636d06710b';
-const OP = { taken: '0x7362d09c', opened: '0xf240cd30', reserved: '0x2254c346' }; const RUNS_FOR = 300;
+const OP = { taken: '0x7362d09c', opened: '0xf240cd30', reserved: '0x2254c346', pays_out: '0x18fd128c' }; const RUNS_FOR = 300;
 async function tonIndex(path, { send = fetch, wait = 1_200 } = {}) {
   for (let i = 0; i < 8; i++) {
     const r = await send(`https://toncenter.com/api/v3/${path}`, { signal: AbortSignal.timeout(20_000) }); if (r.ok) return r.json(); if (r.status !== 429) break;
@@ -116,8 +116,8 @@ async function tonIndex(path, { send = fetch, wait = 1_200 } = {}) {
   return fail('ton_unread');
 }
 /**
- * The order a lock on TON opened, from the hash of the lock's transaction: its contract, its terms and where it stands: `open` (nobody took it),
- * `reserved` (the other side is at it) or `ended`. `returns_at`: from then on `returnMessage` pays an open order's USDT back. Null while the
+ * The order a lock on TON opened, from the hash of the lock's transaction: its contract, its terms and where it stands: `open` (nobody took it, or
+ * a run failed), `reserved` (the other side is at it) or `ended` (its USDT was paid out). `returns_at`: from then on `returnMessage` pays an open order's USDT back. Null while the
  * chain shows no such order. One index says this, and a wrong word costs nothing: the message can pay the order's owner only.
  */
 export async function orderOf(transaction, io) {
@@ -127,8 +127,10 @@ export async function orderOf(transaction, io) {
   if (!taken || !first) return null;
   let terms; try { terms = orderTerms(Cell.fromBase64(taken.in_msg.message_content.body).refs.at(-1)); } catch { return null; } // reason: an order within TON has other cells
   const { owners, ...rest } = terms; const order = low(first.account);
-  const { transactions } = await tonIndex(`transactions?limit=20&sort=desc&account=${encodeURIComponent(order)}`, io); const last = transactions.find((x) => !x.description?.aborted)?.in_msg?.opcode;
-  return { order, owner: owners[0], ...rest, opened_at: first.now, returns_at: first.now + RUNS_FOR, state: last === OP.opened ? 'open' : last === OP.reserved ? 'reserved' : 'ended' };
+  const { transactions } = await tonIndex(`transactions?limit=20&sort=desc&account=${encodeURIComponent(order)}`, io); const ran = transactions.filter((x) => !x.description?.aborted); const last = ran[0] ?? first;
+  // an order is over only when it told the service's contract to pay its USDT out; after a run that failed it still holds it
+  const over = ran.some((x) => x.out_msgs?.some((m) => m.opcode === OP.pays_out && low(m.destination) === TON_CONTRACT));
+  return { order, owner: owners[0], ...rest, opened_at: first.now, returns_at: last.now + RUNS_FOR, state: over ? 'ended' : last.in_msg?.opcode === OP.reserved ? 'reserved' : 'open' };
 }
 
 /**

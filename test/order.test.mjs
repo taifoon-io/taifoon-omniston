@@ -12,13 +12,17 @@ const after = (n) => (j) => (j.traces ? j : { transactions: j.transactions.slice
 const steps = (fn) => (j) => { for (const t of j.traces ?? []) for (const x of Object.values(t.transactions)) fn(x); return j; };
 
 test('an order is found from its lock, with its owner, its hash and the time its money can go back', async () => {
-  const o = await read(); assert.match(o.order, /^0:[0-9a-f]{64}$/); assert.notEqual(o.order, TON_CONTRACT); assert.match(o.hash, /^[0-9a-f]{64}$/); assert.match(o.recipient, /^0x[0-9a-f]{40}$/);
+  const o = await read(after(1)); assert.match(o.order, /^0:[0-9a-f]{64}$/); assert.notEqual(o.order, TON_CONTRACT); assert.match(o.hash, /^[0-9a-f]{64}$/); assert.match(o.recipient, /^0x[0-9a-f]{40}$/);
   assert.equal(o.returns_at - o.opened_at, 300); assert.notEqual(o.owner, o.order);
 });
 test('it is open until the other side takes it, and ended once it has run', async () => {
   assert.equal((await read(after(1))).state, 'open'); assert.equal((await read(after(2))).state, 'reserved'); assert.equal((await read()).state, 'ended');
   const refused = (j) => (j.traces ? j : { transactions: j.transactions.slice(-2).map((x) => (x.in_msg.opcode === '0x2254c346' ? { ...x, description: { aborted: true } } : x)) });
   assert.equal((await read(refused)).state, 'open', 'a step the contract refused changes nothing');
+});
+test('an order whose run failed still holds its money: it is open again, never called over', async () => {
+  const rolled = (j) => (j.traces ? j : { transactions: [{ now: j.transactions[1].now + 200, in_msg: { opcode: '0x51389d98' }, out_msgs: [], description: { aborted: false } }, ...j.transactions.slice(-2)] });
+  const o = await read(rolled); assert.equal(o.state, 'open'); assert.ok(o.returns_at > o.opened_at + 300);
 });
 test('no order: another contract, a lock that failed, or a transaction the index does not show', async () => {
   assert.equal(await read(steps((x) => { if (x.account.toLowerCase() === TON_CONTRACT) x.account = `0:${'7'.repeat(64)}`; })), null);
