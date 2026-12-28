@@ -36,11 +36,15 @@ The network fee on TON is paid in Gram and is shown apart from the cost.
 | the token and the network you receive on | the amount you give |
 | the account that receives | the amount the other side must fund |
 | the hash of your secret | the signature also covers the account and the hash |
-| the money returns to you when the order does not run | the account that receives |
+| only you can get the money back when the order does not run | the account that receives |
 | the quote it belongs to | the hash of your secret |
 
 An order runs only against a secret. `secretOf()` makes one on your side, and the service is given its hash alone. Release the secret only
 after you have read on the chain yourself that your side is funded: the status that `follow` shows is the service's word, not a proof.
+Whoever knows the secret earlier can have your money released first.
+
+An order from TON that does not run ends after about five minutes. The money does not come back by itself: a message to the order's
+contract returns it, and it can only return to the wallet that opened the order.
 
 ## As a library
 
