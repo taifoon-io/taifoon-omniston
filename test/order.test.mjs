@@ -1,0 +1,28 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { orderOf, TON_CONTRACT } from '../src/index.mjs';
+
+// a real cross-chain order that was locked on TON, taken and completed (scripts/record-lock.mjs)
+const { transaction, said } = JSON.parse(readFileSync(new URL('./lock.json', import.meta.url), 'utf8'));
+/** TON's index as recorded, with `change` over each answer */
+const read = (change = (x) => x, tx = transaction) => orderOf(tx, { send: async (url) => { const path = url.split('/v3/')[1]; const j = said[path]; return j ? { ok: true, json: async () => change(structuredClone(j), path) } : { ok: false, status: 500 }; } });
+/** the order's own steps cut after `n`, newest first */
+const after = (n) => (j) => (j.traces ? j : { transactions: j.transactions.slice(-n) });
+const steps = (fn) => (j) => { for (const t of j.traces ?? []) for (const x of Object.values(t.transactions)) fn(x); return j; };
+
+test('an order is found from its lock, with its owner, its hash and the time its money can go back', async () => {
+  const o = await read(); assert.match(o.order, /^0:[0-9a-f]{64}$/); assert.notEqual(o.order, TON_CONTRACT); assert.match(o.hash, /^[0-9a-f]{64}$/); assert.match(o.recipient, /^0x[0-9a-f]{40}$/);
+  assert.equal(o.returns_at - o.opened_at, 300); assert.notEqual(o.owner, o.order);
+});
+test('it is open until the other side takes it, and ended once it has run', async () => {
+  assert.equal((await read(after(1))).state, 'open'); assert.equal((await read(after(2))).state, 'reserved'); assert.equal((await read()).state, 'ended');
+  const refused = (j) => (j.traces ? j : { transactions: j.transactions.slice(-2).map((x) => (x.in_msg.opcode === '0x2254c346' ? { ...x, description: { aborted: true } } : x)) });
+  assert.equal((await read(refused)).state, 'open', 'a step the contract refused changes nothing');
+});
+test('no order: another contract, a lock that failed, or a transaction the index does not show', async () => {
+  assert.equal(await read(steps((x) => { if (x.account.toLowerCase() === TON_CONTRACT) x.account = `0:${'7'.repeat(64)}`; })), null);
+  assert.equal(await read(steps((x) => { if (x.in_msg.opcode === '0xf240cd30') x.description.aborted = true; })), null);
+  assert.equal(await read((j) => (j.traces ? { traces: [] } : j)), null);
+  await assert.rejects(read(undefined, 'ab'.repeat(32)), /ton_unread/); await assert.rejects(read(undefined, 'x'), /no_transaction/);
+});

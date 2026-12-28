@@ -3,7 +3,7 @@
 // nothing and sends nothing. Every word it prints comes from src/words.json.
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { SIDES, accountOf, build, checkOrder, coord, follow, funded, other, quote, returnMessage, secretOf, unitsOf } from '../src/index.mjs';
+import { SIDES, accountOf, build, checkOrder, coord, follow, funded, orderOf, other, quote, returnMessage, secretOf, unitsOf } from '../src/index.mjs';
 
 const W = JSON.parse(readFileSync(new URL('../src/words.json', import.meta.url), 'utf8'));
 const COORD = process.env.TAIFOON_COORD ?? 'https://coord.taifoon.dev';
@@ -59,7 +59,12 @@ const verbs = {
     const out = f.position ? { state: f.state, arrives: money('base', f.arrives), ends_at: new Date(f.ends_at * 1000).toISOString(), position: f.position, transaction: f.transaction, posted: f.posted, providers: f.providers } : f;
     return { out, refused: f.state !== 'funded', last: fill(W.last[`side_${f.state}`], { arrives: out.arrives, left, providers: f.providers }) };
   },
-  async return() { const order = account('ton', pos[1] ?? refuse('no_order')); return { out: { order, message: returnMessage(order) }, last: W.last.return }; },
+  async return() {
+    const named = pos[1] ?? refuse('no_order'); if (!/^(0x)?[0-9a-f]{64}$/i.test(named)) { const order = account('ton', named); return { out: { order, message: returnMessage(order) }, last: W.last.return }; }
+    const o = await orderOf(named.replace(/^0x/i, '').toLowerCase()); if (!o) refuse('no_such_lock');
+    const out = { order: o.order, owner: o.owner, state: o.state, returns_at: new Date(o.returns_at * 1000).toISOString(), ...(o.state === 'open' ? { message: returnMessage(o.order) } : {}) };
+    return { out, refused: o.state !== 'open', last: o.state === 'open' ? W.last.return : W.last[`return_${o.state}`] };
+  },
   async grade() {
     if (pos[1]) {
       const d = await coord(`/v1/judge/decisions/${encodeURIComponent(pos[1])}`); if (!d.decision) throw new Error(d.code ?? d.error ?? 'decision_not_found');

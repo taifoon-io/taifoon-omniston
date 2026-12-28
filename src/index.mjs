@@ -94,11 +94,41 @@ export function checkOrder(q, { owner, recipient, hash }, built) {
 export function tonOrder(payload) {
   const root = Cell.fromHex(payload); const s = root.beginParse(); need(s.loadUint(32) === 0x0f8a7ea5, 'not_a_transfer'); s.skip(64);
   const gives = s.loadCoins(); s.loadAddress(); const response = s.loadAddress().toRawString();
-  const order = root.refs[0]; const [terms, , back] = order.refs; const [source, target] = terms.refs; const lock = source.refs[1];
+  const { owners, ...terms } = orderTerms(root.refs[0]); return { gives, ...terms, owners: [response, ...owners] };
+}
+/** the terms of a cross-chain order's own cell, as the wallet sends it and as the service's contract takes it (pure) */
+function orderTerms(order) {
+  const [terms, , back] = order.refs; const [source, target] = terms.refs; const lock = source.refs[1];
   const at = (cell, i) => { const b = cell.beginParse(); b.skip(i); return b; }; const own = (cell, i) => `0:${at(cell, i).loadBuffer(32).toString('hex')}`;
   const d = target.beginParse();
-  return { gives, quote_id: at(order, 32).loadBuffer(32).toString('hex'), hash: at(lock, 32).loadBuffer(32).toString('hex'), owners: [response, own(order, 300), own(lock.refs[0], 11), own(back, 278)],
+  return { quote_id: at(order, 32).loadBuffer(32).toString('hex'), hash: at(lock, 32).loadBuffer(32).toString('hex'), owners: [own(order, 300), own(lock.refs[0], 11), own(back, 278)],
     chain: d.loadUintBig(64), token: `0x${d.loadBuffer(20).toString('hex')}`, recipient: `0x${d.loadBuffer(20).toString('hex')}`, funds: d.loadCoins() };
+}
+
+/** Omniston's contract on TON: it takes the USDT and opens one contract per order */
+export const TON_CONTRACT = '0:f26cef3c97696bac09802d152aa6680413fb6ec64e75d05e18778c636d06710b';
+const OP = { taken: '0x7362d09c', opened: '0xf240cd30', reserved: '0x2254c346' }; const RUNS_FOR = 300;
+async function tonIndex(path, { send = fetch, wait = 1_200 } = {}) {
+  for (let i = 0; i < 8; i++) {
+    const r = await send(`https://toncenter.com/api/v3/${path}`, { signal: AbortSignal.timeout(20_000) }); if (r.ok) return r.json(); if (r.status !== 429) break;
+    await new Promise((done) => { setTimeout(done, wait); }); // the public limit is one read a second
+  }
+  return fail('ton_unread');
+}
+/**
+ * The order a lock on TON opened, from the hash of the lock's transaction: its contract, its terms and where it stands: `open` (nobody took it),
+ * `reserved` (the other side is at it) or `ended`. `returns_at`: from then on `returnMessage` pays an open order's USDT back. Null while the
+ * chain shows no such order. One index says this, and a wrong word costs nothing: the message can pay the order's owner only.
+ */
+export async function orderOf(transaction, io) {
+  if (!/^[0-9a-f]{64}$/.test(transaction)) fail('no_transaction');
+  const t = (await tonIndex(`traces?include_actions=false&tx_hash=${transaction}`, io)).traces?.[0]; const steps = Object.values(t?.transactions ?? {}); const low = (a) => String(a ?? '').toLowerCase();
+  const taken = steps.find((x) => low(x.account) === TON_CONTRACT && x.in_msg?.opcode === OP.taken); const first = steps.find((x) => low(x.in_msg?.source) === TON_CONTRACT && x.in_msg.opcode === OP.opened && !x.description?.aborted);
+  if (!taken || !first) return null;
+  let terms; try { terms = orderTerms(Cell.fromBase64(taken.in_msg.message_content.body).refs.at(-1)); } catch { return null; } // reason: an order within TON has other cells
+  const { owners, ...rest } = terms; const order = low(first.account);
+  const { transactions } = await tonIndex(`transactions?limit=20&sort=desc&account=${encodeURIComponent(order)}`, io); const last = transactions.find((x) => !x.description?.aborted)?.in_msg?.opcode;
+  return { order, owner: owners[0], ...rest, opened_at: first.now, returns_at: first.now + RUNS_FOR, state: last === OP.opened ? 'open' : last === OP.reserved ? 'reserved' : 'ended' };
 }
 
 /**
