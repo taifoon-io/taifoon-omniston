@@ -9,6 +9,7 @@
 - `check` reads the hash and the recipient of an order from Base at their own places, not anywhere in its bytes.
 - `check --from base --owner` says whether the wallet holds and has approved the amount, and gives the call that approves it.
 - `funded` reads TON too, for an order from Base: two independent indexes have to show the same position.
+- Two of the three default providers on Base now search logs over a quarter of an hour, so an order that no side took reads `absent`.
 - `lockOnBase` reads where the USDC of an order from Base is: not taken, locked, returned in full or paid on.
 - The README says what an order from Base needs before it runs, and who returns the USDC when it stops half way.
 - `funded` also says whether the position is `posted` to Ethereum.
