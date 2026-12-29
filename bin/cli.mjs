@@ -65,8 +65,8 @@ const verbs = {
   async return() {
     const named = pos[1] ?? refuse('no_order'); if (!/^(0x)?[0-9a-f]{64}$/i.test(named)) { const order = account('ton', named); return { out: { order, message: returnMessage(order) }, last: W.last.return }; }
     const o = await orderOf(named.replace(/^0x/i, '').toLowerCase()); if (!o) refuse('no_such_lock');
-    const out = { order: o.order, owner: o.owner, state: o.state, returns_at: new Date(o.returns_at * 1000).toISOString(), ...(o.state === 'open' ? { message: returnMessage(o.order) } : {}) };
-    return { out, refused: o.state !== 'open', last: o.state === 'open' ? W.last.return : W.last[`return_${o.state}`] };
+    const out = { order: o.order, owner: o.owner, state: o.state, returns_at: new Date(o.returns_at * 1000).toISOString(), ...(o.return_to && ['open', 'reserved'].includes(o.state) ? { message: returnMessage(o.return_to) } : {}) };
+    return { out, refused: !out.message, last: o.state === 'open' ? W.last.return : W.last[`return_${o.state}`] };
   },
   async grade() {
     if (pos[1]) {

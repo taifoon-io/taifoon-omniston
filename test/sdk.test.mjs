@@ -115,3 +115,7 @@ test('a quote that ends too late, or whose fee is not the one agreed, does not p
 test('the library reads no file, so it also loads where there is no disk, such as a Worker', () => {
   const source = readFileSync(new URL('../src/index.mjs', import.meta.url), 'utf8'); assert.deepEqual(source.match(/node:(?!crypto)[a-z_/]+|import\.meta\.url|process\.cwd/g), null);
 });
+test('an answer of another shape ends the call and never the process', async () => {
+  const frames = ['null', '1', '[]', '{"params":{"result":{"quote_updated":{}}}}', '{"params":{"result":{"quote_updated":null}}}'];
+  for (const data of frames) { const connect = () => { const ws = { send: () => ws.onmessage({ data }), close: () => {} }; queueMicrotask(() => ws.onopen()); return ws; }; await assert.rejects(quote('ton', 5_000_000n, { connect, waitMs: 50 }), (e) => e instanceof Error, data); }
+});

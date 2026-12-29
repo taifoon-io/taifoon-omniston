@@ -20,6 +20,11 @@ test('it is open until the other side takes it, and ended once it has run', asyn
   const refused = (j) => (j.traces ? j : { transactions: j.transactions.slice(-2).map((x) => (x.in_msg.opcode === '0x2254c346' ? { ...x, description: { aborted: true } } : x)) });
   assert.equal((await read(refused)).state, 'open', 'a step the contract refused changes nothing');
 });
+test('the money can go back from where it stands: the order itself while it is open, the contract that holds the run once it is reserved, 300 s after that', async () => {
+  const open = await read(after(1)); assert.equal(open.return_to, open.order); const taken = await read(after(2)); const step = said[Object.keys(said).find((k) => k.startsWith('transactions?'))].transactions.find((x) => x.in_msg.opcode === '0x2254c346'); const half = step.out_msgs.find((m) => m.opcode === '0x6861eadb').destination.toLowerCase();
+  assert.equal(taken.return_to, half); assert.notEqual(half, taken.order); assert.equal(taken.returns_at, step.now + 300); assert.equal((await read()).return_to, open.order);
+  const bare = await read((j) => (j.traces ? j : { transactions: j.transactions.slice(-2).map((x) => ({ ...x, out_msgs: [] })) })); assert.deepEqual([bare.state, bare.return_to], ['reserved', null], 'a run nobody can place names no contract');
+});
 test('an order whose run failed still holds its money: it is open again, and its time counts from its opening', async () => {
   const rolled = (j) => (j.traces ? j : { transactions: [{ now: j.transactions.at(-1).now + 243, in_msg: { opcode: '0x7062b441' }, out_msgs: [], description: { aborted: false } }, ...j.transactions.slice(-2)] });
   const o = await read(rolled); assert.equal(o.state, 'open'); assert.equal(o.returns_at, o.opened_at + 300);

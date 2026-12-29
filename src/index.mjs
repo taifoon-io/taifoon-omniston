@@ -39,8 +39,9 @@ function ask(method, params, take, { waitMs = 15_000, settleMs = 0, better = () 
     ws.onopen = () => ws.send(JSON.stringify({ jsonrpc: '2.0', id: 1, method: `stonfi.omni.v1beta8.${method}`, params }));
     ws.onmessage = ({ data }) => {
       let m; try { m = JSON.parse(data); } catch { return end(no, new Error('unreadable')); }
-      if (m.error) return end(no, new Error(m.error.message ?? 'refused'));
-      const got = take(m); if (got === 'no_quote') why = 'no_quote'; else if (got && better(got, best)) best = got;
+      if (m?.error) return end(no, new Error(m.error.message ?? 'refused'));
+      let got; let first; try { got = take(m); first = got && got !== 'no_quote' && better(got, best); } catch { return end(no, new Error('unreadable')); } // reason: an answer of another shape ends this call, never the process
+      if (got === 'no_quote') why = 'no_quote'; else if (first) best = got;
       if (best && !settleMs) return finish();
       if (best) settle ??= setTimeout(finish, settleMs);
       return undefined;
@@ -179,7 +180,7 @@ function orderTerms(order) {
 
 /** Omniston's contract on TON: it takes the USDT and opens one contract per order */
 export const TON_CONTRACT = '0:f26cef3c97696bac09802d152aa6680413fb6ec64e75d05e18778c636d06710b';
-const OP = { taken: '0x7362d09c', opened: '0xf240cd30', reserved: '0x2254c346', pays_out: '0x18fd128c' }; const RUNS_FOR = 300; const PAYS = 0x0f8a7ea5; const low = (a) => String(a ?? '').toLowerCase();
+const OP = { taken: '0x7362d09c', opened: '0xf240cd30', reserved: '0x2254c346', half: '0x6861eadb', pays_out: '0x18fd128c' }; const RUNS_FOR = 300; const PAYS = 0x0f8a7ea5; const low = (a) => String(a ?? '').toLowerCase();
 /** your own keys for the two indexes of TON, when you have them: without one each answers about one read a second, and TonAPI a limited number a day */
 export const tonKeysOf = (env = process.env) => ({ 'toncenter.com': env.TONCENTER_API_KEY, 'tonapi.io': env.TONAPI_KEY });
 const KEY_HEADER = { 'toncenter.com': (key) => ({ 'x-api-key': key }), 'tonapi.io': (key) => ({ authorization: `Bearer ${key}` }) };
@@ -203,7 +204,8 @@ async function wentBack(end, { order, taken }, io) {
 /**
  * The order a lock on TON opened, from the hash of the lock's transaction: its contract, its terms and where it stands: `open` (nobody took it, or
  * a run failed), `reserved` (the other side is at it), `returned` (all of its
- * USDT went back to the wallet that paid it in) or `ended` (its USDT was paid on). `returns_at`: from then on `returnMessage` pays an open order's USDT back. Null while the
+ * USDT went back to the wallet that paid it in) or `ended` (its USDT was paid on). From `returns_at` on, `returnMessage(return_to)` pays the USDT back: `return_to` is
+ * the order's own contract while it is open, and the one that holds the run once the other side reserved it, 300 s after that. Null while the
  * chain shows no such order. One index says this, and a wrong word costs nothing: the message can pay the order's owner only.
  */
 export async function orderOf(transaction, io) {
@@ -216,7 +218,8 @@ export async function orderOf(transaction, io) {
   const { transactions } = await tonIndex(`transactions?limit=20&sort=desc&account=${encodeURIComponent(order)}`, io); const ran = transactions.filter((x) => !x.description?.aborted); const last = ran[0] ?? first;
   // an order is over only when it told the service's contract to pay its USDT out; after a run that failed it still holds it
   const end = ran.find((x) => x.out_msgs?.some((m) => m.opcode === OP.pays_out && low(m.destination) === TON_CONTRACT));
-  return { order, owner: owners[0], ...rest, opened_at: first.now, returns_at: first.now + RUNS_FOR, state: end ? (await wentBack(end, { order, taken }, io) ? 'returned' : 'ended') : last.in_msg?.opcode === OP.reserved ? 'reserved' : 'open' };
+  const state = end ? (await wentBack(end, { order, taken }, io) ? 'returned' : 'ended') : last.in_msg?.opcode === OP.reserved ? 'reserved' : 'open'; const run = state === 'reserved' ? low(last.out_msgs?.find((m) => m.opcode === OP.half)?.destination) || null : null;
+  return { order, owner: owners[0], ...rest, opened_at: first.now, returns_at: (run ? last.now : first.now) + RUNS_FOR, return_to: state === 'reserved' ? run : order, state };
 }
 
 /**
@@ -483,7 +486,7 @@ export async function orderOver({ order, hash }, { indexes = TON_INDEXES, ...io 
     && r.value.some((x) => x.ok && x.source === TON_CONTRACT && x.op === OP.opened && names(x.body(), hash)));
 }
 /** TON has to be this far past a message's end before its absence is final: the indexes write a block down some seconds after it */
-const PAST_S = 30;
+const PAST_S = 30; const SENDS = '0x0f8a7ea5';
 /**
  * What became of a signed message to a wallet on TON, by its name (its normalized hash, 64 hex digits) and its end: `sent` with its transaction, or
  * `never` once both indexes read TON past that end and neither knows it, for a wallet takes no message after its end. Anything else is `unknown`.
@@ -494,6 +497,16 @@ export async function sentOnTon({ message, valid_until }, { indexes = TON_INDEXE
   const said = (await Promise.allSettled(indexes.map(one))).filter((r) => r.status === 'fulfilled').map((r) => r.value);
   const transaction = said.find((r) => /^[0-9a-f]{64}$/.test(r.transaction ?? ''))?.transaction; if (transaction) return { state: 'sent', transaction };
   return { state: said.filter((r) => r.transaction === null && r.at > valid_until + PAST_S).length >= quorum ? 'never' : 'unknown' };
+}
+/**
+ * Whether a wallet on TON sent the message of an order built for it, by the very bytes (`payload`) that reached its USDT wallet between two times: `sent`
+ * with the transaction, or `absent` once both indexes read that whole time and show none. Anything else is `unknown`. `orderOf` then says what it opened.
+ */
+export async function lockOf({ owner, payload, since, until }, { indexes = TON_INDEXES, ...io } = {}) {
+  const account = tonTokenWallet(owner); const want = Cell.fromHex(payload).hash(); const from = since - PAST_S; const same = (x) => { try { return x.body().hash().equals(want); } catch { return false; } }; // reason: a message without a body is not this one
+  const one = async (i) => { const at = Number(await told(...i.head, io)); const rows = await indexed(i, account, 100, io); return { found: rows.find((x) => x.op === SENDS && x.ok && x.at >= from && same(x))?.hash, whole: at > until + PAST_S && (rows.length < 100 || rows.at(-1).at < from) }; };
+  const said = (await Promise.allSettled(indexes.map(one))).filter((r) => r.status === 'fulfilled').map((r) => r.value); const transaction = said.find((r) => r.found)?.found;
+  return transaction ? { state: 'sent', transaction } : { state: said.length > 1 && said.every((r) => r.whole) ? 'absent' : 'unknown' };
 }
 /** the terms of a position on TON from the message that opened it, or null: whom it pays, how much after the fees, the fee of the app that brought
  *  the order (`app_fee`, or null) and its times (pure) */
