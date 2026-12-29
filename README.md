@@ -85,7 +85,24 @@ const order = await build(q, want);                       // what your wallet wo
 const safe = checkOrder(q, want, order).every((c) => c.ok);
 ```
 
-The library runs in Node from version 22 on and in a Cloudflare Worker with `nodejs_compat`: it reads no file and keeps nothing.
+`exchange` runs the whole of it from the side of your wallet, with a service that plans and follows orders:
+
+```js
+import { exchange, keepIn, keptIn } from '@taifoon/omniston/exchange';
+
+const file = './exchange.json';                           // holds your secret, readable by you alone
+const end = await exchange({
+  from: 'ton', units: 100_000_000n, least: 99_500_000n, owner, recipient,
+  call: (name, body) => askYourService(name, body),       // plan, start, next, release
+  sign: (order) => yourWallet(order),                     // gives { transaction }, or from Base { signature }
+  keep: keepIn(file), state: keptIn(file),                // after an interruption it goes on, and never signs twice
+});
+```
+
+The service is asked and never believed: the order is checked from its bytes before your wallet signs, and the secret goes out only once this program's own read of the
+chain shows your money locked for long enough. `end.state` is `done`, `returned`, `not_sent`, or `open` when `patience` (an hour) is over first.
+
+The library runs in Node from version 22 on and in a Cloudflare Worker with `nodejs_compat`: it reads no file and keeps nothing. `exchange` needs Node, for the file.
 
 An app that brings an order can take a fee of its own, at most 1 %: `quote(from, units, { yours: { address, pips } })`, with `pips` in millionths and
 an `address` on the side the money arrives at. `yours` in the answer is the amount, and `arrives` is already smaller by it. The order funds the fee.
