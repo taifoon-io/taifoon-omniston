@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { Address, beginCell, Cell, loadMessage } from '@ton/core';
-import { accountOf, checkOrder, quote, returnMessage, secretOf, SIDES, unitsOf } from '../src/index.mjs';
+import { accountOf, checkOrder, quote, returnMessage, secretOf, SIDES, unitsOf, follow } from '../src/index.mjs';
 
 const big = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, /^\d+n$/.test(v) ? BigInt(v.slice(0, -1)) : v]));
 const ORDERS = JSON.parse(readFileSync(new URL('./orders.json', import.meta.url), 'utf8')).map((o) => ({ ...o, quote: big(o.quote) }));
@@ -67,6 +67,10 @@ test('the best price wins, a quote id has all its digits, and no price is a reas
   await assert.rejects(quote('ton', 100n, { connect: socket([{ params: { result: { no_quote: {} } } }]), waitMs: 20 }), /^Error: no_quote$/);
   await assert.rejects(quote('ton', 100n, { connect: socket([{ error: { message: 'busy' } }]) }), /^Error: busy$/);
   await assert.rejects(quote('ton', 100n, { connect: socket([]), waitMs: 20 }), /^Error: timeout$/);
+});
+test('an open order comes without a status and is in progress', async () => {
+  const says = (order) => follow('ton', '00ab', 'me', { connect: socket([{ params: { result: { order } } }]), waitMs: 20 });
+  assert.equal((await says({ executions: [] })).status, 'TRADE_STATUS_IN_PROGRESS'); assert.equal((await says({ status: 'TRADE_STATUS_FULLY_FILLED' })).status, 'TRADE_STATUS_FULLY_FILLED');
 });
 
 // the body was run against the contract's mainnet code in a sandbox: refused at 299 s, the whole amount back to the owner at 301 s

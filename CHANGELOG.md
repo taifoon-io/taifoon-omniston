@@ -2,6 +2,7 @@
 
 ## 0.2.0
 
+- `follow` says that an open order is in progress. The service leaves that status out, and it was shown as a dash.
 - `return` gives the message that ends an order on TON which did not run and pays its owner back. It finds the order from the transaction that locked the USDT,
   and says when the other side has taken the order, when the money went back, or when it is over.
 - `funded` looks back a quarter of an hour. It looked back three minutes, because a block on Base takes 0.2 seconds, not 2.

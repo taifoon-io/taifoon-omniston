@@ -173,9 +173,11 @@ export function returnMessage(order) {
   return beginCell().store(storeMessage(external({ to: Address.parse(to), body }))).endCell().toBoc().toString('base64');
 }
 
-/** where an order stands: the service's own words for it. It is no proof that your side is funded: read that on the chain yourself */
+/** where an order stands: the service's own words for it. It is no proof that your side is funded: read that on the chain yourself.
+ *  The service leaves out a status that is its first one, so an order it knows without a status is in progress */
 export async function follow(from, quote_id, trader, io) {
-  return ask('OrderRpc.Track', { quote_id: quote_id.replace(/^0+/, ''), trader_address: { [from]: trader } }, (m) => m.params?.result?.order ?? null, io);
+  const o = await ask('OrderRpc.Track', { quote_id: quote_id.replace(/^0+/, ''), trader_address: { [from]: trader } }, (m) => m.params?.result?.order ?? null, io);
+  return o && { status: 'TRADE_STATUS_IN_PROGRESS', ...o };
 }
 
 /** a public read of the Taifoon API */
