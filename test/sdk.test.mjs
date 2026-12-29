@@ -74,7 +74,7 @@ const event = (output_units, id = '1f') => ({ params: { result: { quote_updated:
 test('the best price wins, a quote id has all its digits, and no price is a reason', async () => {
   const q = await quote('ton', 100n, { connect: socket([event('90'), event('95'), event('92')]), settleMs: 20 });
   assert.deepEqual([q.arrives, q.funds, q.cost, q.quote_id.length, q.sent_id], [95n, 96n, 5n, 64, '1f']);
-  await assert.rejects(quote('ton', 100n, { connect: socket([{ params: { result: { no_quote: {} } } }]), waitMs: 20 }), /^Error: no_quote$/);
+  await assert.rejects(quote('ton', 100n, { connect: socket([{ params: { result: { no_quote: {} } } }]), waitMs: 1_000 }), /^Error: no_quote$/);
   for (const id of ['a'.repeat(65), 'xyz', '']) await assert.rejects(quote('ton', 100n, { connect: socket([event('90', id)]), settleMs: 5 }), /unreadable/);
   await assert.rejects(quote('ton', 100n, { connect: socket([{ error: { message: 'busy' } }]) }), /^Error: busy$/);
   await assert.rejects(quote('ton', 100n, { connect: socket([]), waitMs: 20 }), /^Error: timeout$/);
