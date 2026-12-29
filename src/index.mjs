@@ -205,12 +205,12 @@ async function wentBack(end, { order, taken }, io) {
  * The order a lock on TON opened, from the hash of the lock's transaction: its contract, its terms and where it stands: `open` (nobody took it, or
  * a run failed), `reserved` (the other side is at it), `returned` (all of its
  * USDT went back to the wallet that paid it in) or `ended` (its USDT was paid on). From `returns_at` on, `returnMessage(return_to)` pays the USDT back: `return_to` is
- * the order's own contract while it is open, and the one that holds the run once the other side reserved it, 300 s after that. Null while the
- * chain shows no such order. One index says this, and a wrong word costs nothing: the message can pay the order's owner only.
+ * the order's own contract while it is open, and the one that holds the run once the other side reserved it, 300 s after that. Null when the
+ * transaction opened no order; a transaction the index does not show whole ends in `transaction_unread`, so a lock is never taken for none. One index says this, and a wrong word costs nothing: the message can pay the order's owner only.
  */
 export async function orderOf(transaction, io) {
   if (!/^[0-9a-f]{64}$/.test(transaction)) fail('no_transaction');
-  const t = (await tonIndex(`traces?include_actions=false&tx_hash=${transaction}`, io)).traces?.[0]; const steps = Object.values(t?.transactions ?? {});
+  const t = (await tonIndex(`traces?include_actions=false&tx_hash=${transaction}`, io)).traces?.[0]; if (!t || t.is_incomplete || t.trace_info?.trace_state === 'pending') fail('transaction_unread'); const steps = Object.values(t.transactions ?? {});
   const taken = steps.find((x) => low(x.account) === TON_CONTRACT && x.in_msg?.opcode === OP.taken); const first = steps.find((x) => low(x.in_msg?.source) === TON_CONTRACT && x.in_msg.opcode === OP.opened && !x.description?.aborted);
   if (!taken || !first) return null;
   let terms; try { terms = orderTerms(Cell.fromBase64(taken.in_msg.message_content.body).refs.at(-1)); } catch { return null; } // reason: an order within TON has other cells
@@ -486,7 +486,7 @@ const names = (cell, hash) => (cell.bits.length >= 288 && cell.beginParse().skip
 /** whether the order on TON under the hash of your secret told the service's contract to pay its USDT out, back or on: then no secret moves anything there
  *  any more. True only when both indexes show that the contract at `order` was opened for this hash, and that it is over */
 export async function orderOver({ order, hash }, { indexes = TON_INDEXES, ...io } = {}) {
-  const said = await Promise.allSettled(indexes.map((i) => indexed(i, order, 20, io)));
+  const said = await Promise.allSettled(indexes.map((i) => indexed(i, order, 100, io)));
   return said.length > 1 && said.every((r) => r.status === 'fulfilled' && r.value.some((x) => x.ok && x.out.some((m) => m.op === OP.pays_out && m.to === TON_CONTRACT))
     && r.value.some((x) => x.ok && x.source === TON_CONTRACT && x.op === OP.opened && names(x.body(), hash)));
 }

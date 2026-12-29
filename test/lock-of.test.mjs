@@ -14,7 +14,7 @@ test('the lock is found by its own bytes, on either index, also while the other 
   for (const x of [{ a: [center()] }, { b: [api()] }, { a: new Error('down'), b: [api()] }, { a: [center({ cell: other }), center()] }]) assert.deepEqual(await ask(x), { state: 'sent', transactions: [TX] });
 });
 test('it is absent only when both indexes read the whole time and show other messages at most', async () => {
-  assert.deepEqual(await ask(), { state: 'absent' }); assert.deepEqual(await ask({ a: [center({ cell: other })], b: [api({ cell: other })] }), { state: 'absent' }); assert.equal((await ask({ a: [center({ at: SINCE - 900 })] })).state, 'sent', 'the bytes decide, whatever the clocks say'); assert.deepEqual(await ask({ a: [center({ aborted: true })] }), { state: 'absent' }, 'one the wallet refused moved nothing');
+  assert.deepEqual(await ask(), { state: 'absent' }); assert.deepEqual(await ask({ a: [center({ cell: other })], b: [api({ cell: other })] }), { state: 'absent' }); assert.equal((await ask({ a: [center({ at: SINCE - 900 })] })).state, 'sent', 'the bytes decide'); assert.deepEqual(await ask({ a: [center({ aborted: true })] }), { state: 'absent' }, 'one the wallet refused moved nothing');
   const full = Array.from({ length: 100 }, () => center({ cell: other })); for (const x of [{ head: [UNTIL + 30, UNTIL + 31] }, { head: [UNTIL + 31, UNTIL + 30] }, { a: new Error('down') }, { a: () => full }]) assert.deepEqual(await ask(x), { state: 'unknown' });
 });
 test('a message sent twice gives both, the older one first; a busy wallet is read page by page', async () => {

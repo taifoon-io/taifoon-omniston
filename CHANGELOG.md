@@ -6,6 +6,7 @@
   the reservation; `return` gives the message for it. Before, that money had no way back here.
 - `lockOf` finds the transactions in which a wallet on TON sent the message of its order, when nobody named them. A message sent twice opens one order; the contract sends the
   second amount back.
+- `orderOf` ends in `transaction_unread` when the index does not show the transaction whole. It said that there was no order.
 - `orderOf` reads past messages the order's contract refused, so they cannot hide where the order stands.
 - An answer of the service in another shape ends the call as `unreadable`. It ended the process.
 - `follow` says that an open order is in progress. The service leaves that status out, and it was shown as a dash.

@@ -54,6 +54,7 @@
     "unreachable": "Omniston cannot be reached",
     "unreadable": "Omniston answered something this package cannot read",
     "ton_unread": "the TON index did not answer",
+    "transaction_unread": "the TON index does not show this transaction yet, or not all of it; check the hash, or ask again in a minute",
     "unknown_hash_function": "the order uses a hash function this package does not know"
   }
 }

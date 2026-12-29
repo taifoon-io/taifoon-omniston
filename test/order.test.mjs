@@ -43,10 +43,10 @@ test('returned counts for the wallet that paid the USDT in, also when another on
   const other = JSON.parse(readFileSync(new URL('./returned.json', import.meta.url), 'utf8')); const theirs = Object.values(other.said).flatMap((j) => j.traces ?? []).flatMap((t) => Object.values(t.transactions)).find((x) => x.in_msg?.opcode === '0x18fd128c').out_msgs;
   assert.equal((await ask((j) => { for (const t of j.traces ?? []) for (const x of Object.values(t.transactions)) if (x.in_msg?.opcode === '0x18fd128c') x.out_msgs = theirs; return j; })).state, 'ended', 'paid to somebody else');
 });
-test('no order: another contract, a lock that failed, or a transaction the index does not show', async () => {
+test('no order: another contract or a lock that failed; a transaction the index does not show whole is no answer', async () => {
   assert.equal(await read(steps((x) => { if (x.account.toLowerCase() === TON_CONTRACT) x.account = `0:${'7'.repeat(64)}`; })), null);
   assert.equal(await read(steps((x) => { if (x.in_msg.opcode === '0xf240cd30') x.description.aborted = true; })), null);
-  assert.equal(await read((j) => (j.traces ? { traces: [] } : j)), null);
+  for (const change of [() => ({ traces: [] }), (j) => ({ traces: j.traces.map((t) => ({ ...t, is_incomplete: true, transactions: {} })) }), (j) => ({ traces: j.traces.map((t) => ({ ...t, trace_info: { trace_state: 'pending' } })) })]) await assert.rejects(read((j) => (j.traces ? change(j) : j)), /transaction_unread/);
   await assert.rejects(read(undefined, 'ab'.repeat(32)), /ton_unread/); await assert.rejects(read(undefined, 'x'), /no_transaction/);
 });
 test('messages the contract refused cannot hide where an order stands', async () => {
