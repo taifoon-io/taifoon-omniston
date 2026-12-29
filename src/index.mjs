@@ -214,6 +214,12 @@ export async function wallet({ owner, units }, { rpcs = SIDES.base.rpcs, quorum 
   return same.length ? { ...same[0], sent: said.map((r) => r.sent).sort((a, b) => b - a)[quorum - 1], ...(same[0].state === 'no_approval' ? { approve } : {}), providers: same.length } : { state: 'unknown' };
 }
 
+/** the time of Base's newest block (unix seconds) as `quorum` providers have reached it at least, or null: a position on Base opens and ends by this clock */
+export async function baseTime({ rpcs = SIDES.base.rpcs, quorum = SIDES.base.quorum, send } = {}) {
+  const said = (await Promise.allSettled(rpcs.map((rpc) => baseRpc([['eth_getBlockByNumber', 'latest', false]], { rpc, send })))).map((r) => Number(r.value?.[0]?.timestamp)).filter((t) => t > 0);
+  return said.sort((a, b) => b - a)[quorum - 1] ?? null;
+}
+
 /** the terms of a position on Base as its transaction carries them: the eight words from the order's hash on, then the fees (pure) */
 /**
  * Whether a position can still pay its recipient: whoever opens it sets its times (seconds after opening), so one with the whole amount in it can be
@@ -252,9 +258,9 @@ async function readPosition({ position, opened, closed }, { hash, recipient, arr
   if (!t || t.token !== SIDES.base.token.address || t.recipient !== recipient.toLowerCase() || t.arrives < BigInt(arrives) || !paysInTime(...[t.opens_at, t.others_at, t.ends_at].map((x) => x - Number(block.timestamp)))) return { state: 'foreign' };
   const [derived, held] = await baseRpc([['eth_call', { to: BASE_CONTRACT, data: t.data }, 'latest'], ['eth_call', { to: t.token, data: `${SIG.balance}${word(position)}` }, 'latest']], io);
   if (addr(derived.slice(2)) !== position) return { state: 'foreign' };
-  const { data: _data, ...terms } = t; const done = (sig) => end?.status === '0x1' && end.logs.some((l) => l.address.toLowerCase() === position && l.topics[0] === sig);
+  const { data, ...terms } = t; const done = (sig) => end?.status === '0x1' && end.logs.some((l) => l.address.toLowerCase() === position && l.topics[0] === sig);
   const state = done(SIG.paid) ? 'paid' : done(SIG.cancelled) || t.ends_at <= now ? 'ended' : BigInt(held) >= t.funds ? 'funded' : 'empty';
-  return { state, position, transaction: opened, posted: Number(safe.number) >= Number(receipt.blockNumber), ...terms };
+  return { state, position, transaction: opened, posted: Number(safe.number) >= Number(receipt.blockNumber), ...terms, terms: data.slice(10) };
 }
 
 /**
@@ -263,6 +269,7 @@ async function readPosition({ position, opened, closed }, { hash, recipient, arr
  * included, is no reason to release it. `paid` and `ended` are over; `absent`: no position of yours in the last quarter of an hour.
  * `posted`: `quorum` of them also see its block posted to Ethereum; before that Base's own operator could still drop it. The position pays you
  * only when the side that funded it, or in its last minute a holder of the contract's access token, takes that step: you cannot do it yourself.
+ * `terms` of a position on Base are what `payoutCall` needs for that step.
  * `since`, a time shortly before the order was made, finds its position however long ago that was; it has to open and end within 880 s of it.
  */
 export async function funded(want, io = {}) { return accountOf('ton', want.recipient) ? fundedOnTon({ ...want, recipient: accountOf('ton', want.recipient) }, io) : fundedOnBase(want, io); }
@@ -279,6 +286,17 @@ async function fundedOnBase({ hash, recipient, arrives = 0n, block, since, now =
   }
   const best = bestOf(read); if (best && (!unsure || ['paid', 'funded'].includes(best.state))) return best; // one that could not be read may be the one that pays
   return { state: unsure ? 'unknown' : 'absent' };
+}
+
+const PAY_OUT = topic(`publicWithdraw(bytes32,${TERMS})`).slice(0, 10);
+/**
+ * The call that pays out a funded position on Base when the side that funded it does not: { to, data, from_time, ends_at }. The position takes it from
+ * `from_time` until `ends_at` (unix seconds of the chain, its last minute), only from a holder of BASE_ACCESS, and pays its recipient, never the caller.
+ * It carries your secret for everybody to read, also when it comes too late and pays nobody: send it only once the secret is out, and only in that minute.
+ */
+export function payoutCall({ position, terms, others_at, ends_at }, secret) {
+  if (!/^[0-9a-f]{64}$/.test(secret) || !/^([0-9a-f]{64}){15}$/.test(terms) || Buffer.from(keccak_256(Buffer.from(secret, 'hex'))).toString('hex') !== terms.slice(128, 192)) fail('wrong_secret');
+  return { to: position, data: `${PAY_OUT}${secret}${word(64)}${terms.slice(64)}`, from_time: others_at, ends_at };
 }
 
 /** the event of the contract on Base when a side takes an order from Base and its USDC is locked */

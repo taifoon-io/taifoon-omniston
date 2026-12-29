@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { funded, SIDES } from '../src/index.mjs';
+import { baseTime, funded, payoutCall, SIDES } from '../src/index.mjs';
 
 // a real position on Base that paid its recipient, as one provider reads it (scripts/record-base.mjs)
 const { want, said } = JSON.parse(readFileSync(new URL('./base.json', import.meta.url), 'utf8'));
@@ -69,4 +69,13 @@ test('a position that paid long ago is found from the time its order was made', 
     return m === 'eth_getLogs' ? logs.filter((l) => l.address === p[0].address && Number(l.blockNumber) >= Number(p[0].fromBlock) && Number(l.blockNumber) <= Number(p[0].toBlock)) : x; };
   const read = (w) => ask({ block: undefined, now: at(tip), ...w }, { all: later }); assert.equal((await read({})).state, 'absent'); const f = await read({ since: born - 200 }); assert.deepEqual([f.state, f.providers], ['paid', 3]);
   assert.equal((await read({ since: born + 100 })).state, 'absent', 'a search that begins after it does not find it'); assert.equal((await ask({ block: undefined, now: at(tip), since: born - 200 }, { all: (m, p, x) => (m === 'eth_getBlockByNumber' ? null : later(m, p, x)) })).state, 'unknown');
+});
+test('the payout call carries the secret and every term of the position, and no other secret fits', () => {
+  const secret = Object.values(said).flatMap((r) => r?.logs ?? []).find((l) => l.address.toLowerCase() === PAID.position && l.data.length === 66 && l.topics.length === 1).data.slice(2); const c = payoutCall(PAID, secret);
+  assert.deepEqual([c.to, c.from_time, c.ends_at], [PAID.position, PAID.others_at, PAID.ends_at]); assert.equal(c.data, `0x3e99ca75${secret}${word(64).slice(2)}${PAID.terms.slice(64)}`); assert.equal(PAID.terms.length, 15 * 64); assert.equal(PAID.terms.slice(128, 192), want.hash);
+  for (const [p, s] of [[PAID, '11'.repeat(32)], [PAID, `0x${secret}`], [{ ...PAID, terms: PAID.terms.slice(64) }, secret], [{ ...PAID, terms: undefined }, secret]]) assert.throws(() => payoutCall(p, s), /wrong_secret/);
+});
+test("Base's time is what two providers have reached, and one alone tells none", async () => {
+  const at = (...times) => baseTime({ rpcs: ['0', '1', '2'], quorum: 2, send: async (rpc) => ({ json: async () => (times[rpc] ? { result: { timestamp: `0x${times[rpc].toString(16)}` } } : { error: {} }) }) });
+  assert.equal(await at(100, 103, 101), 101); assert.equal(await at(100, null, 104), 100); assert.equal(await at(100, null, null), null);
 });

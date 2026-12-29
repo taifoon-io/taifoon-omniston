@@ -48,7 +48,8 @@ once your side is funded: `funded` reads that from the chain, on Base and on TON
 Whoever knows the secret earlier can have your money released first.
 
 After the secret is out, your money is paid to you by the side that funded it. In the position's last minute somebody else may do it: on Base a
-holder of the order contract's access token, on TON a wallet with a permit Omniston signed. You cannot collect it yourself, and after about three minutes the other side can take it back. So an order
+holder of the order contract's access token, on TON a wallet with a permit Omniston signed. Without either you cannot collect it yourself, and after about three minutes the other side can take it back.
+For a holder of that token `payoutCall` builds the call on Base. It shows your secret to everybody, so send it only once the secret is out. So an order
 relies on that side to finish it: start with amounts you can afford to wait for.
 
 An order from TON that does not run ends after about five minutes. Somebody usually sends its contract the message that pays the
