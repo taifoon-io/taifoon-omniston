@@ -107,6 +107,17 @@ From TON your wallet need not know the transaction: the payment is found by its 
 signs with `(order) => callTool('send_raw_transaction', rawTransaction(order, owner))`, `rawTransaction` from the same file. Run those tools as a program of their own:
 loaded into yours they replace Node's network client, and `quote` ends in `unreachable`.
 
+From Base your wallet does two things: it sends the call in `approve`, if there is one, and signs `typed`. With viem:
+
+```js
+const sign = async ({ typed, approve }) => {
+  if (approve) await walletClient.sendTransaction({ to: approve.to, data: approve.data });
+  return { signature: await account.signTypedData(typed) };
+};
+```
+
+It takes a plain key's signature of 65 bytes, not a smart wallet's. The service starts the order once the approval is on the chain; without it nothing is locked and the exchange ends as `not_sent`.
+
 What no program can check beforehand is what the other side does after it has your secret: it still has to pay you, as said above. Run one program at a time per file.
 
 The library runs in Node from version 22 on and in a Cloudflare Worker with `nodejs_compat`: it reads no file and keeps nothing. `exchange` needs Node, for the file.
