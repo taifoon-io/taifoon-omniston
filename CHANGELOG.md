@@ -2,8 +2,8 @@
 
 ## 0.2.0
 
-- `exchange`, from `@taifoon/omniston/exchange`, runs one whole exchange from the side of the wallet: it checks the order's bytes, signs once, gives the secret out only after its
-  own read of the chain, and goes on after an interruption. `checkPlan` holds a service's plan against what you asked for.
+- `exchange`, from `@taifoon/omniston/exchange`, runs one whole exchange from the side of the wallet: it checks the order's bytes, signs once, gives the secret out and ends only after its
+  own read of the chain, brings USDT back when the service is silent, and goes on after an interruption. `tonTime` gives the time of TON's newest block. `checkPlan` holds a service's plan against what you asked for.
 - `orderOf` names the contract a return goes to (`return_to`). An order the other side reserved and then left is returned by the contract that holds the run, 300 s after
   the reservation; `return` gives the message for it. Before, that money had no way back here.
 - `lockOf` finds the transactions in which a wallet on TON sent the message of its order, when nobody named them. A message sent twice opens one order; the contract sends the

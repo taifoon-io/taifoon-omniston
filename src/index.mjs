@@ -490,6 +490,11 @@ export async function orderOver({ order, hash }, { indexes = TON_INDEXES, ...io 
   return said.length > 1 && said.every((r) => r.status === 'fulfilled' && r.value.some((x) => x.ok && x.out.some((m) => m.op === OP.pays_out && m.to === TON_CONTRACT))
     && r.value.some((x) => x.ok && x.source === TON_CONTRACT && x.op === OP.opened && names(x.body(), hash)));
 }
+/** the time of TON's newest block (unix seconds) as the index that is furthest has it, or null when none answers */
+export async function tonTime({ indexes = TON_INDEXES, ...io } = {}) {
+  const said = (await Promise.allSettled(indexes.map((i) => told(...i.head, io)))).filter((r) => r.status === 'fulfilled').map((r) => Number(r.value)).filter((t) => t > 0);
+  return said.length ? Math.max(...said) : null;
+}
 /** TON has to be this far past a message's end before its absence is final: the indexes write a block down some seconds after it */
 const PAST_S = 30; const SENDS = '0x0f8a7ea5';
 /**

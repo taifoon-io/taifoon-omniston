@@ -99,8 +99,10 @@ const end = await exchange({
 });
 ```
 
-The service is asked and never believed: the order is checked from its bytes before your wallet signs, and the secret goes out only once this program's own read of the
-chain shows your money locked for long enough. `end.state` is `done`, `returned`, `not_sent`, or `open` when `patience` (an hour) is over first.
+The service's word decides nothing: the order is checked from its bytes before your wallet signs, the secret goes out only once this program's own read of the
+chain shows your money locked for long enough, and an exchange ends only as the chain shows it. `end.state` is `done`, `returned`, `not_sent`, or `open` when `patience`
+(an hour) is over first; run it again with the same file then. When your USDT can come back from TON, `tell` gets the message that brings it, also when the service is silent.
+What no program can check beforehand is what the other side does after it has your secret: it still has to pay you, as said above. Run one program at a time per file.
 
 The library runs in Node from version 22 on and in a Cloudflare Worker with `nodejs_compat`: it reads no file and keeps nothing. `exchange` needs Node, for the file.
 

@@ -7,17 +7,17 @@ import { checkPlan, exchange, keepIn, keptIn } from '../src/exchange.mjs';
 
 const big = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, /^\d+n$/.test(v) ? BigInt(v.slice(0, -1)) : v]));
 const ORDERS = Object.fromEntries(JSON.parse(readFileSync(new URL('./orders.json', import.meta.url), 'utf8')).map((o) => { const quote = big(o.quote); return [quote.from, { ...o, quote }]; }));
-const SECRET = '5e'.repeat(32); const TX = 'ef'.repeat(32); const SIGNATURE = `0x${'1b'.repeat(65)}`;
+const SECRET = '5e'.repeat(32); const TX = 'ef'.repeat(32); const HALF = `0:${'5'.repeat(64)}`; const SIGNATURE = `0x${'1b'.repeat(65)}`;
 /** what the service answers to `plan`, from an order the live service built */
 const planOf = ({ quote: q, built }) => ({ ok: true, id: 'a1', plan: { quote_id: q.quote_id, gives: String(q.gives), arrives: String(q.arrives), fee: String(q.fee), yours: String(q.yours ?? 0n), yours_pips: q.yours_pips ?? 0, start_by: q.start_by },
   sign: q.from === 'ton' ? { messages: built.messages.map((m) => ({ to: m.target_address, attach: String(m.send_amount), payload: m.payload })), valid_until: q.start_by } : { typed: JSON.parse(built.typed_data), extension: Buffer.from(built.order_extension, 'base64').toString('hex') } });
 /** a service that answers from a script, a wallet, and a chain; time moves with every wait */
-function world(from, { acts = ['wait', 'disclose', 'done'], position = {}, lock = { state: 'absent' }, answers = {} } = {}) {
+function world(from, { acts = ['wait', 'disclose', 'done'], position = {}, lock = { state: 'absent' }, answers = {}, paid = true, base = { state: 'unknown' }, order = { hash: ORDERS[from].want.hash, state: 'open', returns_at: ORDERS[from].quote.start_by, return_to: HALF }, chain = 0 } = {}) {
   const o = ORDERS[from]; const w = { now: o.quote.start_by - 200, asked: [], signed: 0, kept: [], told: [] };
-  w.position = { state: 'funded', posted: true, arrives: o.quote.arrives, ends_at: w.now + 600, ...position }; let i = 0;
+  w.position = { state: 'funded', posted: true, arrives: o.quote.arrives, ends_at: w.now + 600, ...position }; w.order = order; let i = 0;
   w.call = async (name, body) => { w.asked.push([name, body]); if (answers[name]) { const a = answers[name](w); if (a instanceof Error) throw a; if (a) return a; } if (name === 'plan') return structuredClone(planOf(o)); if (name === 'next') return w.started ? { ok: true, act: { step: acts[Math.min(i++, acts.length - 1)] } } : { ok: false, reason: 'not_started' }; if (name === 'start') w.started = true; return { ok: true }; };
   w.run = (more = {}) => exchange({ from, units: o.quote.gives, least: o.quote.arrives, owner: o.want.owner, recipient: o.want.recipient, call: w.call, keep: (s) => { w.kept.push(structuredClone(s)); }, tell: (t) => w.told.push(t),
-    sign: async () => { w.signed += 1; return from === 'ton' ? { transaction: TX } : { signature: SIGNATURE }; }, clock: () => w.now, sleep: async (ms) => { w.now += ms / 1000; }, io: { secretOf: () => ({ secret: SECRET, hash: o.want.hash }), funded: async () => w.position, lockOf: async () => lock }, ...more });
+    sign: async () => { w.signed += 1; return from === 'ton' ? { transaction: TX } : { signature: SIGNATURE }; }, clock: () => w.now, sleep: async (ms) => { w.now += ms / 1000; }, io: { secretOf: () => ({ secret: SECRET, hash: o.want.hash }), funded: async () => (paid && w.names().includes('release') ? { state: 'paid' } : w.position), lockOf: async () => lock, lockOnBase: async () => base, orderOf: async () => w.order, orderOver: async () => w.order?.state === 'returned', time: async () => (chain === null ? null : w.now + chain) }, ...more });
   w.names = () => w.asked.map(([n]) => n).join(' '); return w;
 }
 
@@ -28,9 +28,34 @@ test('a whole exchange, both ways: signed once, and the secret goes out once, af
   }
 });
 
-test('money that is not locked for you, or not for long enough, keeps the secret in', async () => {
-  const at = ORDERS.ton.quote.start_by - 200; for (const position of [{ state: 'unknown' }, { state: 'empty' }, { posted: false }, { arrives: ORDERS.ton.quote.arrives - 1n }, { ends_at: at + 59 }]) { const w = world('ton', { acts: ['disclose', 'disclose', 'returned'], position }); assert.equal((await w.run()).state, 'returned'); assert.ok(!w.names().includes('release'), JSON.stringify(Object.keys(position))); }
-  const w = world('base', { acts: ['disclose', 'returned'], position: { ends_at: ORDERS.base.quote.start_by - 200 + 119 } }); await w.run(); assert.ok(!w.names().includes('release'));
+test('money that is not locked for you, or not for long enough, keeps the secret in, also the second time', async () => {
+  const at = ORDERS.ton.quote.start_by - 200; const over = { hash: ORDERS.ton.want.hash, state: 'returned' };
+  for (const position of [{ state: 'unknown' }, { state: 'empty' }, { state: 'ended' }, { posted: false }, { arrives: ORDERS.ton.quote.arrives - 1n }, { ends_at: at + 59 }]) for (const state of [undefined, { released: true }]) {
+    const w = world('ton', { acts: ['disclose', 'disclose', 'returned'], position, order: over }); w.started = Boolean(state); assert.equal((await w.run(state ? { state: { ...stateOf('ton'), transaction: TX, started: true, ...state } } : {})).state, 'returned'); assert.ok(!w.names().includes('release'), JSON.stringify(position, (_, v) => String(v)));
+  }
+  const w = world('base', { acts: ['disclose', 'returned'], position: { ends_at: ORDERS.base.quote.start_by - 200 + 119 }, base: { state: 'returned' } }); await w.run(); assert.ok(!w.names().includes('release'));
+  for (const chain of [545, null]) { const slow = world('ton', { acts: ['disclose', 'returned'], order: over, chain }); await slow.run(); assert.ok(!slow.names().includes('release'), 'the chain\'s own time counts'); }
+});
+const stateOf = (from, more = {}) => { const o = ORDERS[from]; const p = planOf(o); return { id: 'a1', from, owner: o.want.owner, recipient: o.want.recipient, secret: SECRET, hash: o.want.hash, at: o.quote.start_by - 200, plan: p.plan, payload: from === 'ton' ? p.sign.messages[0].payload : null, signing: true, ...more }; };
+
+test('no word of the service ends an exchange', async () => {
+  for (const word of ['done', 'returned']) { const w = world('ton', { acts: [word], paid: false, position: { state: 'absent' } }); assert.equal((await w.run()).state, 'open'); assert.equal(w.kept.at(-1).ended, undefined); }
+  for (const [base, state] of [[{ state: 'locked' }, 'open'], [{ state: 'unknown' }, 'open'], [{ state: 'absent', read_to: ORDERS.base.quote.start_by }, 'open'], [{ state: 'absent', read_to: ORDERS.base.quote.start_by + 61 }, 'not_sent'], [{ state: 'returned' }, 'returned']]) {
+    const w = world('base', { base, position: { state: 'absent' }, answers: { next: () => ({ ok: false, reason: 'no_plan' }) } }); assert.equal((await w.run()).state, state, JSON.stringify(base)); assert.ok(w.asked.some(([n]) => n === 'start'));
+  }
+});
+
+test('a service that falls silent leaves the owner the way back', async () => {
+  const silent = { next: () => new Error('down'), start: () => new Error('down') }; const w = world('ton', { answers: silent, position: { state: 'absent' } }); assert.equal((await w.run()).state, 'open'); const back = w.told.find((t) => t.step === 'return'); assert.match(back.message, /^te6/);
+  const cancel = { to: '0x1', data: '0x2', from_time: 1 }; const b = world('base', { answers: silent, position: { state: 'absent' }, base: { state: 'locked', cancel } }); await b.run(); assert.deepEqual(b.told.find((t) => t.step === 'locked').cancel, cancel);
+  const hangs = world('ton', { answers: { next: () => new Promise(() => {}) }, position: { state: 'absent' }, order: { hash: ORDERS.ton.want.hash, state: 'returned' } }); assert.equal((await hangs.run({ limit: 1 })).state, 'returned');
+});
+
+test('the wallet gets what was checked and nothing else, and only its signature is kept', async () => {
+  const extra = (from) => ({ plan: () => { const o = planOf(ORDERS[from]); o.plan.more = 1; o.sign.valid_until = 9e9; o.sign.gas = '1'; if (from === 'ton') o.sign.messages[0].stateInit = 'x'; else o.sign.typed.more = 1; return o; } });
+  for (const from of ['ton', 'base']) { let got; const w = world(from, { answers: extra(from) }); const answer = from === 'ton' ? { transaction: `0x${TX.toUpperCase()}`, hash: 'other', from: 'x' } : { signature: SIGNATURE, from: 'x' }; assert.equal((await w.run({ sign: async (o) => { got = o; return answer; } })).state, 'done');
+    assert.deepEqual(got, from === 'ton' ? { messages: planOf(ORDERS.ton).sign.messages, valid_until: ORDERS.ton.quote.start_by } : { typed: planOf(ORDERS.base).sign.typed }); const s = w.kept.at(-1); assert.deepEqual([s.from, s.hash, s.plan.more], [from, ORDERS[from].want.hash, undefined]); if (from === 'ton') assert.equal(s.transaction, TX); }
+  assert.deepEqual(world('ton').told, []); const w = world('base'); await w.run(); assert.deepEqual(w.told[0], { step: 'signing', relies_on: ['payout_after_secret', 'return_of_taken_usdc'] });
 });
 
 test('a plan with other terms is not signed', async () => {
@@ -45,10 +70,14 @@ test('a plan with other terms is not signed', async () => {
 
 test('an exchange that was interrupted goes on and never signs twice', async () => {
   const w = world('ton'); await assert.rejects(w.run({ sign: async () => { throw new Error('power cut'); } }), /power cut/); const state = w.kept.at(-1); assert.equal(state.signing, true);
-  const found = world('ton', { lock: { state: 'sent', transactions: [TX] } }); const r = await found.run({ state }); assert.deepEqual([r.state, found.signed], ['done', 0], 'its own lock is found'); assert.ok(found.now > ORDERS.ton.quote.start_by + 60);
+  const lock = { state: 'sent', transactions: ['ab'.repeat(32), TX] }; const found = world('ton', { lock }); const r = await found.run({ state }); assert.deepEqual([r.state, found.signed, found.kept.at(-1).transaction], ['done', 0, 'ab'.repeat(32)], 'its own lock is found'); assert.ok(found.now > ORDERS.ton.quote.start_by + 60);
   const none = world('ton'); assert.deepEqual([(await none.run({ state })).state, none.signed], ['not_sent', 0]); const unread = world('ton', { lock: { state: 'unknown' } }); assert.equal((await unread.run({ state })).state, 'open', 'unread is no end');
-  const late = world('ton', { acts: ['disclose', 'done'], position: { state: 'unknown' } }); late.started = true; assert.equal((await late.run({ state: { ...state, transaction: TX, started: true, released: true } })).state, 'done'); assert.ok(late.names().includes('release'), 'a secret that may be out is given again');
-  assert.equal((await world('ton').run({ state: { ...state, ended: 'done' } })).state, 'done');
+  const b = world('base'); assert.equal((await b.run({ state: stateOf('base') })).state, 'not_sent', 'no signature left'); assert.equal((await world('ton').run({ state: { ...state, ended: 'done' } })).state, 'done');
+});
+
+test('a wrong transaction from the wallet does not hide the lock', async () => {
+  const orders = (tx) => (tx === TX ? { hash: ORDERS.ton.want.hash, state: 'returned' } : null); const w = world('ton', { lock: { state: 'sent', transactions: ['ab'.repeat(32), TX] }, position: { state: 'absent' }, answers: { start: () => ({ ok: false, reason: 'transaction_unread' }) } });
+  const r = await w.run({ sign: async () => ({ transaction: 'cd'.repeat(32) }), io: { secretOf: () => ({ secret: SECRET, hash: ORDERS.ton.want.hash }), funded: async () => ({ state: 'absent' }), lockOf: async () => ({ state: 'sent', transactions: ['ab'.repeat(32), TX] }), orderOf: async (tx) => orders(tx), orderOver: async () => true, time: async () => w.now } }); assert.equal(r.state, 'returned');
 });
 
 test('a lost answer is asked for again, and a refused plan is told', async () => {
