@@ -78,6 +78,10 @@ const order = await build(q, want);                       // what your wallet wo
 const safe = checkOrder(q, want, order).every((c) => c.ok);
 ```
 
+An app that brings an order can take a fee of its own, at most 1 %: `quote(from, units, { yours: { address, pips } })`, with `pips` in millionths and
+an `address` on the side the money arrives at. `yours` in the answer is the amount, and `arrives` is already smaller by it. The order funds the fee,
+but what the owner signs does not name your address, so Omniston pays it to you.
+
 ## The Taifoon packages
 
 | Package | What it does |

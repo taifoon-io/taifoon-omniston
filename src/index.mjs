@@ -47,17 +47,26 @@ function ask(method, params, take, { waitMs = 15_000, settleMs = 0, better = () 
   });
 }
 
-/** the best live price of moving `units` from a side to the other */
-export async function quote(from, units, io) {
-  const q = await ask('QuoteRpc.Quote', { input_asset: asset(from), output_asset: asset(other(from)), input_units: String(units), settlement_params: [{ order: {} }] },
+/** a fee of yours on an order, as the service takes it: `pips` in millionths of what arrives, at most 1 %, for an `address` on the side it arrives at */
+function feeParams(from, fee) {
+  if (!fee) return {};
+  const address = accountOf(other(from), fee.address); need(address && Number.isInteger(fee.pips) && fee.pips > 0 && fee.pips <= 10_000, 'fee_terms');
+  return { integrator_address: { [other(from)]: address }, integrator_fee_pips: fee.pips };
+}
+/**
+ * The best live price of moving `units` from a side to the other. With `yours`, { address, pips }, the price holds a fee of yours: what arrives is smaller
+ * by it. The order funds it, but its signed bytes do not name your address, so it is the service that pays it to you.
+ */
+export async function quote(from, units, { yours, ...io } = {}) {
+  const q = await ask('QuoteRpc.Quote', { input_asset: asset(from), output_asset: asset(other(from)), input_units: String(units), settlement_params: [{ order: {} }], ...feeParams(from, yours) },
     (m) => { const r = m.params?.result; return r?.quote_updated ?? (r?.no_quote ? 'no_quote' : null); }, { settleMs: 1_000, better: (a, b) => !b || BigInt(a.output_units) >= BigInt(b.output_units), ...io });
   return quoteOf(from, q);
 }
 /** the service's quote as this package reads it (pure) */
 export function quoteOf(from, q) {
-  const fee = BigInt(q.protocol_fee_units ?? 0); const gives = BigInt(q.input_units); const arrives = BigInt(q.output_units);
+  const yours = BigInt(q.integrator_fee_units ?? 0); const fee = BigInt(q.protocol_fee_units ?? 0) + yours; const gives = BigInt(q.input_units); const arrives = BigInt(q.output_units);
   need(q.order?.htlc_hashing_function === KECCAK, 'unknown_hash_function');
-  return { quote_id: q.quote_id.padStart(64, '0'), sent_id: q.quote_id, from, to: other(from), gives, arrives, funds: arrives + fee, fee, cost: gives - arrives, seconds: Number(q.estimated_settlement_duration ?? 0),
+  return { quote_id: q.quote_id.padStart(64, '0'), sent_id: q.quote_id, from, to: other(from), gives, arrives, funds: arrives + fee, fee, yours, cost: gives - arrives, seconds: Number(q.estimated_settlement_duration ?? 0),
     ton_gas: from === 'ton' ? BigInt(q.estimated_gas_consumption ?? 0) : 0n, start_by: Number(q.order.trade_start_deadline ?? 0) };
 }
 
