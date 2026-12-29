@@ -441,10 +441,14 @@ const TON_USDT_WALLET = '0:4d8c50cd4eabdb281c584edb5464dd8af5bc2c10e2ae01dadf787
 const POSITION_CODE = 'd30423575384773abaad8d3c6f763898afa3d57a5693005904b7c61e95cee630';
 /** two independent indexes of TON, each with its own words for the same transaction; `body` is read only where it is needed */
 export const TON_INDEXES = [
-  { head: ['https://toncenter.com/api/v3/masterchainInfo', (j) => j.last.gen_utime], message: (h) => `https://toncenter.com/api/v3/transactionsByMessage?direction=in&limit=1&msg_hash=${h}`, sent: (j) => (j.transactions[0] ? Buffer.from(j.transactions[0].hash, 'base64').toString('hex') : null),
+  { holds: [(a) => `https://toncenter.com/api/v3/jetton/wallets?limit=1&owner_address=${encodeURIComponent(a)}&jetton_address=${encodeURIComponent(SIDES.ton.token.address)}`, (j) => BigInt(j.jetton_wallets[0]?.balance ?? 0)],
+    gram: [(a) => `https://toncenter.com/api/v3/accountStates?include_boc=false&address=${encodeURIComponent(a)}`, (j) => BigInt(j.accounts[0]?.balance ?? 0)],
+    head: ['https://toncenter.com/api/v3/masterchainInfo', (j) => j.last.gen_utime], message: (h) => `https://toncenter.com/api/v3/transactionsByMessage?direction=in&limit=1&msg_hash=${h}`, sent: (j) => (j.transactions[0] ? Buffer.from(j.transactions[0].hash, 'base64').toString('hex') : null),
     url: (a, n, from) => `https://toncenter.com/api/v3/transactions?sort=${from ? `asc&start_lt=${from}` : 'desc'}&limit=${n}&account=${encodeURIComponent(a)}`, take: (j) => j.transactions.filter((x) => x.mc_block_seqno && !x.emulated).map((x) => ({ at: x.now, hash: Buffer.from(x.hash, 'base64').toString('hex'), ok: !x.description?.aborted, source: low(x.in_msg?.source), op: x.in_msg?.opcode,
     body: () => Cell.fromBase64(x.in_msg.message_content.body), out: x.out_msgs.map((m) => ({ op: m.opcode, to: low(m.destination), body: () => Cell.fromBase64(m.message_content.body) })) })) },
-  { head: ['https://tonapi.io/v2/blockchain/masterchain-head', (j) => j.gen_utime], message: (h) => `https://tonapi.io/v2/blockchain/messages/${h}/transaction`, sent: (j) => j.hash, none: (status, j) => status === 404 && j?.error === 'transaction not found',
+  { holds: [(a) => `https://tonapi.io/v2/accounts/${encodeURIComponent(a)}/jettons/${encodeURIComponent(SIDES.ton.token.address)}`, (j) => BigInt(j.balance), (status, j) => status === 404 && /has no jetton wallet/.test(j?.error)],
+    gram: [(a) => `https://tonapi.io/v2/accounts/${encodeURIComponent(a)}`, (j) => BigInt(j.balance)],
+    head: ['https://tonapi.io/v2/blockchain/masterchain-head', (j) => j.gen_utime], message: (h) => `https://tonapi.io/v2/blockchain/messages/${h}/transaction`, sent: (j) => j.hash, none: (status, j) => status === 404 && j?.error === 'transaction not found',
     url: (a, n, from) => `https://tonapi.io/v2/blockchain/accounts/${encodeURIComponent(a)}/transactions?limit=${n}${from ? `&sort_order=asc&after_lt=${BigInt(from) - 1n}` : ''}`, take: (j) => j.transactions.map((x) => ({ at: x.utime, hash: x.hash, ok: x.success === true && !x.aborted, source: low(x.in_msg?.source?.address), op: x.in_msg?.op_code,
     body: () => Cell.fromBoc(Buffer.from(x.in_msg.raw_body, 'hex'))[0], out: x.out_msgs.map((m) => ({ op: m.op_code, to: low(m.destination?.address), body: () => Cell.fromBoc(Buffer.from(m.raw_body, 'hex'))[0] })) })) },
 ];
@@ -456,6 +460,18 @@ async function told(url, take, { send = fetch, wait = 1_200, tonKeys }, none = (
   return fail('ton_unread');
 }
 const indexed = (index, account, n, io, from) => told(index.url(account, n, from), index.take, io);
+/** what a wallet on TON pays beside the attached Gram to send one message, in nanogram: a few thousandths, taken here with room */
+const SEND_GRAM = 20_000_000n;
+/**
+ * Whether a wallet on TON can send its order: `ready`, `no_money` (its USDT), `no_gram` (what the message attaches and the fee), or `unknown` unless
+ * both indexes say the same. A wallet short of Gram takes the signed message all the same, reports success and locks nothing.
+ */
+export async function tonWallet({ owner, units, attach = ATTACH_MOST }, { indexes = TON_INDEXES, ...io } = {}) {
+  const need = BigInt(attach) + SEND_GRAM;
+  const one = async (i) => { const [holds, gram] = [await told(i.holds[0](owner), i.holds[1], io, i.holds[2]) ?? 0n, await told(i.gram[0](owner), i.gram[1], io)]; return { state: holds < units ? 'no_money' : gram < need ? 'no_gram' : 'ready', holds, gram, need }; };
+  const said = await Promise.allSettled(indexes.map(one)); const [a] = said;
+  return said.length > 1 && said.every((r) => r.status === 'fulfilled' && r.value.state === a.value?.state && r.value.holds === a.value.holds) ? a.value : { state: 'unknown' };
+}
 /** whether one of a message's cells names this hash where an order's lock keeps it, behind its first 32 bits (pure) */
 const names = (cell, hash) => (cell.bits.length >= 288 && cell.beginParse().skip(32).loadBuffer(32).toString('hex') === hash) || cell.refs.some((c) => names(c, hash));
 /** whether the order on TON under the hash of your secret told the service's contract to pay its USDT out, back or on: then no secret moves anything there
