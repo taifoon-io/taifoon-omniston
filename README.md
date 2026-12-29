@@ -88,7 +88,8 @@ const safe = checkOrder(q, want, order).every((c) => c.ok);
 An app that brings an order can take a fee of its own, at most 1 %: `quote(from, units, { yours: { address, pips } })`, with `pips` in millionths and
 an `address` on the side the money arrives at. `yours` in the answer is the amount, and `arrives` is already smaller by it. The order funds the fee.
 What the owner signs does not name your address; the money the other side locks does, and `funded` gives it as `app_fee`: the amount and the address.
-On Base the payout that pays the buyer also pays your address. On TON it goes to Omniston's fee contract first.
+On Base the payout that pays the buyer also pays your address. On TON it goes to a contract Omniston keeps for your address and this token, and stays there until that address asks for it: a message with
+opcode `0xd5272573`, a 64-bit number, the address to pay and a zero bit, with 0.4 Gram attached, of which nearly all comes back.
 
 ## The Taifoon packages
 
