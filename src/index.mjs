@@ -2,12 +2,13 @@
 // where an order stands. Nothing here holds a key, signs or sends. The secret that releases an order is made by `secretOf` on the caller's side;
 // the service is given its hash only.
 import { randomBytes } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import { keccak_256 } from '@noble/hashes/sha3';
 import { Address, Cell, beginCell, contractAddress, external, storeMessage } from '@ton/core';
+import REGISTER from '../coord-lang/omniston.json' with { type: 'json' }; // imported, not read from a disk: a Worker or a browser has none
+import FIXED from './orders.json' with { type: 'json' };
 
 /** the two networks and their dollar tokens, vendored from the coord language (scripts/vendor.mjs) */
-export const { sides: SIDES } = JSON.parse(readFileSync(new URL('../coord-lang/omniston.json', import.meta.url), 'utf8'));
+export const { sides: SIDES } = REGISTER;
 export const other = (side) => (side === 'ton' ? 'base' : 'ton');
 const URL_ = () => process.env.OMNISTON_URL ?? 'wss://omni-ws.ston.fi';
 const COORD = () => process.env.TAIFOON_COORD ?? 'https://coord.taifoon.dev';
@@ -81,7 +82,7 @@ export async function build(q, { owner, recipient, hash }, io) {
 }
 
 /** the parts of an order the service never changes: the extension of one from Base, and one from TON whole */
-const FIXED = JSON.parse(readFileSync(new URL('./orders.json', import.meta.url), 'utf8')); const TON_ORDER = Cell.fromHex(FIXED.ton);
+const TON_ORDER = Cell.fromHex(FIXED.ton);
 /** an order can be taken for this long after it begins (Base), and its quote ends at most this far ahead */
 const LIFE_S = 315;
 const share = (units, pips) => (units * BigInt(pips) + 999_999n) / 1_000_000n; const servicePips = (q) => 300 + (q.yours_pips ?? 0) / 10;

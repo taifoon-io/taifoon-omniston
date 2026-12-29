@@ -85,6 +85,8 @@ const order = await build(q, want);                       // what your wallet wo
 const safe = checkOrder(q, want, order).every((c) => c.ok);
 ```
 
+The library runs in Node from version 22 on and in a Cloudflare Worker with `nodejs_compat`: it reads no file and keeps nothing.
+
 An app that brings an order can take a fee of its own, at most 1 %: `quote(from, units, { yours: { address, pips } })`, with `pips` in millionths and
 an `address` on the side the money arrives at. `yours` in the answer is the amount, and `arrives` is already smaller by it. The order funds the fee.
 What the owner signs does not name your address; the money the other side locks does, and `funded` gives it as `app_fee`: the amount and the address.

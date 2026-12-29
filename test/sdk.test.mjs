@@ -112,3 +112,6 @@ test('a quote that ends too late, or whose fee is not the one agreed, does not p
     assert.deepEqual(all(o, {}, { fee: o.quote.fee + 1n }), ['fee']); assert.deepEqual(all(o, {}, { yours: o.quote.fee }), ['fee'], 'a share nobody asked for'); assert.ok(all(o, {}, { yours_pips: 1000 }).includes('fee'));
   }
 });
+test('the library reads no file, so it also loads where there is no disk, such as a Worker', () => {
+  const source = readFileSync(new URL('../src/index.mjs', import.meta.url), 'utf8'); assert.deepEqual(source.match(/node:(?!crypto)[a-z_/]+|import\.meta\.url|process\.cwd/g), null);
+});
