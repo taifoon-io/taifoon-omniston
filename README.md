@@ -57,7 +57,7 @@ USDT back within seconds. If nobody does, `return` finds your order from the tra
 An order from Base is a signature. It runs only if your wallet has approved the USDC to the contract the order names.
 `check --from base --owner <your-address>` reads whether it has, and gives you the call that approves exactly this amount.
 Until the other side takes the order, your USDC stays in your wallet. If it takes the USDC and then stops, you cannot fetch it back yourself:
-the other side returns it after four minutes, or a holder of the order contract's access token does after five.
+the other side returns it after four minutes, or a holder of the order contract's access token does after five. `lockOnBase` in the library gives that holder the call to send.
 What nobody has returned after eight days the other side may keep, so ask for its return long before that.
 
 ## Your own keys for TON

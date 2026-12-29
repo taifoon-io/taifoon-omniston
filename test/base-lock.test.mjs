@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { lockOnBase } from '../src/index.mjs';
+import { BASE_ACCESS, lockOnBase, returnCall } from '../src/index.mjs';
 
 // two real orders from Base: one the other side returned after 241 s, one it paid on after 5 s (scripts/record-base-lock.mjs)
 const { cases, said } = JSON.parse(readFileSync(new URL('./base-lock.json', import.meta.url), 'utf8')); const [BACK, PAID] = cases;
@@ -16,6 +16,14 @@ test('returned when the whole amount is back with its owner, ended when it was p
 });
 test('locked while its position has no end yet', async () => {
   const { position } = await ask(BACK); assert.equal((await ask(BACK, {}, { all: (m, p, x) => (m === 'eth_getLogs' && p[0].address === position ? [] : x) })).state, 'locked');
+});
+test('a locked order comes with the call that returns it: to its own position, with its own terms, from 300 s after its opening', async () => {
+  const { position, transaction } = await ask(BACK); const open = (more) => ({ all: (m, p, x) => { if (m === 'eth_getLogs' && p[0].address === position) return []; return more ? more(m, p, x) : x; } }); const { cancel } = await ask(BACK, {}, open()); const lock = Object.values(said).flat().find((l) => l?.transactionHash === transaction && l.data?.includes(BACK.want.hash));
+  assert.equal(cancel.to, position); assert.equal(cancel.from_time, Number(lock.blockTimestamp) + 300); assert.match(BASE_ACCESS, /^0x[0-9a-f]{40}$/); assert.equal((await ask(BACK)).cancel, undefined, 'a returned one needs none');
+  const w = cancel.data.slice(10).match(/.{64}/g); assert.equal((cancel.data.length - 10) % 64, 0); assert.deepEqual([w[0], w[2], `0x${w[3].slice(24)}`, BigInt(`0x${w[6]}`)], ['20'.padStart(64, '0'), BACK.want.hash, BACK.want.owner, BigInt(BACK.want.units)]);
+  for (const data of ['0x', lock.data.slice(0, 200), lock.data.slice(0, 2 + 64 * 10), `0x${'f'.repeat(64)}${lock.data.slice(66)}`]) assert.equal(returnCall({ data }, position), null);
+  const lie = (n) => open((m, p, x) => { if (m === 'eth_getTransactionReceipt') { const l = x.logs.find((y) => y.data.includes(BACK.want.hash)); l.data = `${l.data.slice(0, 2 + 64 * 2)}${String(n).padStart(64, '0')}${l.data.slice(2 + 64 * 3)}`; } return x; }).all;
+  assert.deepEqual(await ask(BACK, {}, { a: lie(1), b: lie(2), c: lie(3) }), { state: 'unknown' }, 'providers that give different calls give none'); assert.deepEqual((await ask(BACK, {}, { a: lie(1), b: open().all, c: open().all })).cancel, cancel);
 });
 test('a return of less, or to somebody else, is no return', async () => {
   const { ended_by } = await ask(BACK); const change = (f) => ({ all: (m, p, x) => { if (m === 'eth_getTransactionReceipt' && p[0] === ended_by) for (const l of x.logs) if (l.topics.length === 3) f(l); return x; } });

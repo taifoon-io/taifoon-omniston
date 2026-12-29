@@ -321,17 +321,30 @@ async function endOf(position, from, head, io) {
   return null;
 }
 const positionIn = (receipt, { owner, units }) => moved(receipt).find(([from, , n]) => from === owner && n === units)?.[1] ?? fail('base_unread');
+/** the token whose holders may end an order's position on Base that did not run */
+export const BASE_ACCESS = '0xc8e14d571ad7ec87bed9ec1515c8df4842144c67'; const CANCEL = topic(`publicCancel(${TERMS})`).slice(0, 10);
+/**
+ * The call that ends an order from Base which did not run, from the log that locked its USDC: { to, data, from_time }. The position takes it from
+ * `from_time` on (unix seconds, 300 s after its opening), only from a holder of BASE_ACCESS, and pays the whole amount to the order's owner, never to
+ * the caller. It carries every term of the position, and the position refuses terms that are not its own. Null when the log is not as expected.
+ */
+export function returnCall(log, position) {
+  const w = String(log.data).slice(2).match(/.{64}/g) ?? []; const at = (i) => { const n = w[i] === undefined ? NaN : Number(BigInt(`0x${w[i]}`)); return n % 32 === 0 && n / 32 < w.length ? n / 32 : NaN; };
+  const o = at(0); const fees = o + at(o + 8); const size = w[fees] === undefined ? NaN : Number(BigInt(`0x${w[fees]}`)); const tail = w.slice(fees + 1, fees + 1 + Math.ceil(size / 32)); if (!(size <= 1024) || tail.length !== Math.ceil(size / 32)) return null;
+  const times = BigInt(`0x${w[o + 7]}`); const opened = Number(times >> 224n); const after = Number((times >> 96n) & 0xffffffffn); if (!opened || !after) return null;
+  return { to: position, data: `${CANCEL}${word(32)}${w.slice(o, o + 8).join('')}${word(288)}${word(size)}${tail.join('')}`, from_time: opened + after };
+}
 /** what one provider's own receipts say about that lock */
 async function readLock({ opened, closed }, want, io) {
   const [first, last] = await baseRpc([opened, ...(closed ? [closed] : [])].map((h) => ['eth_getTransactionReceipt', h]), io);
   if (first?.status !== '0x1' || !first.logs.some((l) => isLock(l, want))) return { state: 'foreign' };
   const position = positionIn(first, want); const base = { position, transaction: opened }; const over = last?.status === '0x1' && last.logs.some((l) => l.address.toLowerCase() === position && [SIG.paid, SIG.cancelled].includes(l.topics[0]));
-  if (!over) return { state: 'locked', ...base };
+  if (!over) { const cancel = returnCall(first.logs.find((l) => isLock(l, want)), position); return { state: 'locked', ...base, ...(cancel ? { cancel } : {}) }; }
   return { state: moved(last).some(([from, to, n]) => from === position && to === want.owner && n === want.units) ? 'returned' : 'ended', ...base, ended_by: closed };
 }
 /**
  * Where the USDC of an order from Base is: `absent` (no side took the order in the last quarter of an hour, so the USDC never left its wallet for
- * it), `locked`, `returned` (the whole amount is back with its owner), `ended` (it was paid on), or `unknown`. Any provider may find the lock;
+ * it), `locked` (with `cancel`, the call that returns it once its time is over), `returned` (the whole amount is back with its owner), `ended` (it was paid on), or `unknown`. Any provider may find the lock;
  * `quorum` of them have to read the same from its receipts, or, for `absent`, to find nothing. With the `transaction` that locked it, it is read at
  * any later time; one that is not this order's lock is `unknown`. With `since`, the time in unix seconds the order was made, the search covers the
  * quarter of an hour from then on, however long ago it was, and `absent` says up to which time of Base's own clock (`read_to`) nothing took the order:
@@ -342,7 +355,7 @@ export async function lockOnBase({ hash, owner, units, block, transaction, since
   const found = await answers((io) => findLock(want, io)); const opened = found.find((f) => f.opened)?.opened; 
   if (!opened) return transaction || found.length < quorum ? { state: 'unknown' } : { state: 'absent', ...(since === undefined ? {} : { read_to: found.map((x) => x.read_to).sort((a, b) => b - a)[quorum - 1] }) };
   const closed = found.find((f) => f.opened === opened && f.closed)?.closed ?? null; const said = await answers((io) => readLock({ opened, closed }, want, io));
-  const same = said.filter((r) => r.state !== 'foreign' && said.filter((o) => o.state === r.state && o.position === r.position).length >= quorum); return same.length ? { ...same[0], providers: same.length } : { state: 'unknown' };
+  const same = said.filter((r) => r.state !== 'foreign' && said.filter((o) => o.state === r.state && o.position === r.position && o.cancel?.data === r.cancel?.data).length >= quorum); return same.length ? { ...same[0], providers: same.length } : { state: 'unknown' };
 }
 
 // ── the side on TON, read by two indexes ──
@@ -388,7 +401,7 @@ async function tonSays(index, { hash, recipient, arrives, now, from }, io) {
     if (base.ends_at <= now) { read.push({ state: 'ended', ...base }); continue; }
     const own = await indexed(index, position, 5, io); read.push({ state: own.some((e) => e.ok && e.source === TON_CONTRACT && e.op === OP.opened) ? 'funded' : 'empty', ...base });
   }
-  // the newest hundred steps, half an hour or more, or the first hundred from `from` on: 880 s held 55 of them at most on 2026-12-29
+  // the newest hundred steps, half an hour or more, or the first hundred from `from` on: 880 s hold about 55 of them at most
   return bestOf(read) ?? { state: foreign ? 'foreign' : 'absent' };
 }
 /** the contract's first step from `since` on, as its place in TON's order. One index says it: a wrong place only finds nothing, both still read the position */
