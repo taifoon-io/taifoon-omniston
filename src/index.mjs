@@ -306,10 +306,15 @@ async function findLock(want, io) {
   const l = pages.flat().find((x) => isLock(x, want)); if (!l) return { opened: null, closed: null, read_to };
   const [receipt] = await baseRpc([['eth_getTransactionReceipt', l.transactionHash]], io); return { opened: l.transactionHash, closed: await endOf(positionIn(receipt, want), Number(l.blockNumber), reach?.tip ?? head, io) };
 }
-/** the transaction that ended a position within the six minutes after its opening, or null */
+/** the transaction that ended a position, or null while it has none. Most end within minutes, but whoever funded one may take it back at any later time: five hours are searched, and a longer silence is no answer */
+const END_PAGES = 100; const PAGES_AT_ONCE = 5;
 async function endOf(position, from, head, io) {
-  const ends = await baseRpc([0, 1].filter((i) => from + i * PAGE <= head).map((i) => ['eth_getLogs', { address: position, fromBlock: `0x${(from + i * PAGE).toString(16)}`, toBlock: `0x${Math.min(head, from + (i + 1) * PAGE - 1).toString(16)}` }]), io);
-  return ends.flat().find((x) => [SIG.paid, SIG.cancelled].includes(x.topics[0]))?.transactionHash ?? null;
+  for (let i = 0; from + i * PAGE <= head; i += PAGES_AT_ONCE) {
+    if (i === END_PAGES) fail('base_unread');
+    const ends = await baseRpc(Array.from({ length: PAGES_AT_ONCE }, (_, k) => from + (i + k) * PAGE).filter((at) => at <= head).map((at) => ['eth_getLogs', { address: position, fromBlock: `0x${at.toString(16)}`, toBlock: `0x${Math.min(head, at + PAGE - 1).toString(16)}` }]), io);
+    const end = ends.flat().find((x) => [SIG.paid, SIG.cancelled].includes(x.topics[0])); if (end) return end.transactionHash;
+  }
+  return null;
 }
 const positionIn = (receipt, { owner, units }) => moved(receipt).find(([from, , n]) => from === owner && n === units)?.[1] ?? fail('base_unread');
 /** what one provider's own receipts say about that lock */
