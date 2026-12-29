@@ -18,8 +18,12 @@ import { BASE_ORDERS, SIDES, accountOf, baseTime, checkOrder, funded, lockOf, lo
 
 /** the money for you has to stay locked at least this long when the secret goes out, by the side you receive on */
 const LEFT_S = Object.freeze({ ton: 120, base: 60 });
-/** how far past an order's end a wallet's lock is searched, and how far before the state's time a position */
-const PAST_S = 60; const APART_S = 120; const ENDS = new Set(['done', 'returned']);
+/** how far past an order's end a wallet's lock is searched, and how far before its beginning */
+const PAST_S = 60; const APART_S = 120; const LIFE_S = 315;
+/** when an order began at the earliest, from its own end: our clock may be wrong, the order's bytes are not */
+const beganOf = (s) => s.plan.start_by - LIFE_S - APART_S;
+/** a word of the service that may be passed on: it could send back what it was given */
+const wordOf = (v) => (/^[a-z_]{3,40}$/.test(v ?? '') ? v : undefined); const ENDS = new Set(['done', 'returned']);
 /** an exchange nobody speaks of is looked at this often */ const LOOK_S = 30;
 /** what you rely on somebody else for, by the side your money leaves */
 const RELIES = Object.freeze({ ton: ['payout_after_secret'], base: ['payout_after_secret', 'return_of_taken_usdc'] });
@@ -60,21 +64,21 @@ const signedOf = (from, a) => { const [name, digits] = from === 'ton' ? ['transa
  * What nobody could read is never an end.
  */
 async function standing(s, see) {
-  const p = await see.funded({ hash: s.hash, recipient: s.recipient, arrives: BigInt(s.plan.arrives), since: s.at - APART_S }).catch(() => null); // reason: unread proves nothing, and the other side of the exchange is still looked at
+  const p = await see.funded({ hash: s.hash, recipient: s.recipient, arrives: BigInt(s.plan.arrives), since: beganOf(s) }).catch(() => null); // reason: unread proves nothing, and the other side of the exchange is still looked at
   if (p?.state === 'paid') return { end: 'done' };
   if (s.from === 'base') {
-    if (!s.signature) return { end: 'not_sent' }; const l = await see.lockOnBase({ hash: s.hash, owner: s.owner, units: BigInt(s.plan.gives), since: s.at - APART_S });
-    if (l.state === 'returned') return { end: 'returned' }; if (l.state === 'absent') return l.read_to > s.plan.start_by + PAST_S ? { end: 'not_sent' } : { step: 'waiting' }; return l.state === 'locked' ? { step: 'locked', ...(l.cancel ? { cancel: l.cancel } : {}) } : { step: 'waiting', reason: 'unread' };
+    if (!s.signature) return { end: 'not_sent' }; const l = await see.lockOnBase({ hash: s.hash, owner: s.owner, units: BigInt(s.plan.gives), since: beganOf(s) });
+    if (l.state === 'returned') return { end: 'returned' }; if (l.state === 'absent') return l.read_to > s.plan.start_by + PAST_S ? { end: 'not_sent' } : { step: 'waiting' }; return l.state === 'locked' ? { step: 'locked', ...(l.cancel ? { cancel: l.cancel } : {}) } : l.state === 'ended' ? { step: 'alarm', reason: 'unpaid' } : { step: 'waiting', reason: 'unread' };
   }
   const stands = async (transactions) => { let none = transactions.length > 0;
     for (const transaction of transactions) {
       const o = await see.orderOf(transaction).catch(() => undefined); if (o === null || (o && o.hash !== s.hash)) continue; none = false; if (!o) continue; // reason: a transaction nobody shows whole is asked for again
       if (o.state === 'returned' && await see.orderOver(o).catch(() => false)) return { end: 'returned' }; // reason: this is final, so both indexes have to say it
-      return { step: ['open', 'reserved'].includes(o.state) ? 'locked' : 'waiting', transaction, ...(o.return_to ? { returns_at: o.returns_at, message: returnMessage(o.return_to) } : {}) };
+      return { ...(o.state === 'ended' ? { step: 'alarm', reason: 'unpaid' } : { step: ['open', 'reserved'].includes(o.state) ? 'locked' : 'waiting' }), transaction, ...(o.return_to ? { returns_at: o.returns_at, message: returnMessage(o.return_to) } : {}) };
     } return none ? null : { step: 'waiting', reason: 'unread' }; };
-  const named = s.transaction && await stands([s.transaction]); if (named) return named; // null: what the wallet named opened no order of ours, so its lock is searched by its bytes
-  const l = await see.lockOf({ owner: s.owner, payload: s.payload, since: s.at, until: s.plan.start_by }); if (l.state === 'absent') return { end: 'not_sent' };
-  return await stands(l.transactions ?? []) ?? { end: 'not_sent' }; // the contract sent back what opened no order
+  const named = s.transaction ? await stands([s.transaction]) : null; if (named && named.reason !== 'unread') return named; // else: the wallet may have named its message, or a transaction that opened no order of ours, so the lock is searched by its bytes
+  const l = await see.lockOf({ owner: s.owner, payload: s.payload, since: beganOf(s), until: s.plan.start_by }); const found = await stands(l.transactions ?? []); if (found?.end || found?.transaction) return found;
+  return !named && (l.state === 'absent' || (l.transactions?.length && !found)) ? { end: 'not_sent' } : { step: 'waiting', reason: 'unread' }; // what opened no order was sent back by the contract
 }
 
 export async function exchange({ from, units, least, owner, recipient, most_pips, call, sign, keep, state, tell = () => {}, every = 5_000, limit = 30_000, patience = 3_600, io = {}, clock = now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
@@ -95,15 +99,14 @@ export async function exchange({ from, units, least, owner, recipient, most_pips
   }
   const to = other(s.from); const till = clock() + patience; let looked = 0;
   for (; clock() < till; await sleep(every)) {
-    if ((s.transaction || s.signature) && !s.started) { const r = await ask('start', s.transaction ? { transaction: s.transaction } : { signature: s.signature }); if (r.ok || r.reason === 'started') { await save({ started: true }); said('started'); } else said('waiting', { reason: r.reason }); }
+    if ((s.transaction || s.signature) && !s.started) { const r = await ask('start', s.transaction ? { transaction: s.transaction } : { signature: s.signature }); if (r.ok || r.reason === 'started') { await save({ started: true }); said('started'); } else said('waiting', { reason: wordOf(r.reason) }); }
     const r = await ask('next'); const act = r.act ?? {};
     if (r.ok && act.step === 'disclose') {
-      const p = await see.funded({ hash: s.hash, recipient: s.recipient, arrives: BigInt(s.plan.arrives), since: s.at - APART_S }).catch(() => ({ state: 'unknown' })); const chain = await see.time(to).catch(() => null); // reason: a chain nobody read shows no money and no time, and the secret stays
+      const p = await see.funded({ hash: s.hash, recipient: s.recipient, arrives: BigInt(s.plan.arrives), since: beganOf(s) }).catch(() => ({ state: 'unknown' })); const chain = await see.time(to).catch(() => null); // reason: a chain nobody read shows no money and no time, and the secret stays
       if (p.state !== 'funded' || p.posted !== true || BigInt(p.arrives) < BigInt(s.plan.arrives) || !chain || p.ends_at - Math.max(chain, clock()) < LEFT_S[to]) said('not_funded', { reason: chain ? p.state : 'time_unread' });
-      else { await save({ released: true }); const given = await ask('release', { secret: s.secret }); said(given.ok ? 'released' : 'releasing', { reason: given.reason }); }
-      continue;
+      else { await save({ released: true }); const given = await ask('release', { secret: s.secret }); said(given.ok ? 'released' : 'releasing', { reason: wordOf(given.reason) }); }
     }
-    const ends = r.ok && ENDS.has(act.step); if (!ends) said(act.step ?? 'waiting', { reason: act.reason ?? r.reason });
+    const ends = r.ok && ENDS.has(act.step); if (!ends && act.step !== 'disclose') said(wordOf(act.step) ?? 'waiting', { reason: wordOf(act.reason ?? r.reason) });
     if (!ends && (clock() - looked < LOOK_S || (!s.released && clock() <= s.plan.start_by + PAST_S))) continue;
     looked = clock(); const own = await standing(s, see).catch(() => ({ step: 'waiting', reason: 'unread' })); if (own.end) return end(own.end); // reason: unread is no end, and the next look asks again
     if (own.transaction && own.transaction !== s.transaction) await save({ transaction: own.transaction });

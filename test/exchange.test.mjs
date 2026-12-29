@@ -23,7 +23,7 @@ function world(from, { acts = ['wait', 'disclose', 'done'], position = {}, lock 
 
 test('a whole exchange, both ways: signed once, and the secret goes out once, after the wallet\'s own look at the chain', async () => {
   for (const from of ['ton', 'base']) {
-    const w = world(from); const r = await w.run(); assert.deepEqual([r.ok, r.state, w.signed], [true, 'done', 1]); assert.equal(w.names(), 'plan start next next release next');
+    const w = world(from); const r = await w.run(); assert.deepEqual([r.ok, r.state, w.signed], [true, 'done', 1]); assert.equal(w.names(), 'plan start next next release');
     assert.ok(!JSON.stringify([w.asked.filter(([n]) => n !== 'release'), w.told, r]).includes(SECRET)); assert.equal(w.kept[0].signing, true); assert.equal(w.kept[0].secret, SECRET, 'kept before the wallet signs');
   }
 });
@@ -78,6 +78,21 @@ test('an exchange that was interrupted goes on and never signs twice', async () 
 test('a wrong transaction from the wallet does not hide the lock', async () => {
   const orders = (tx) => (tx === TX ? { hash: ORDERS.ton.want.hash, state: 'returned' } : null); const w = world('ton', { lock: { state: 'sent', transactions: ['ab'.repeat(32), TX] }, position: { state: 'absent' }, answers: { start: () => ({ ok: false, reason: 'transaction_unread' }) } });
   const r = await w.run({ sign: async () => ({ transaction: 'cd'.repeat(32) }), io: { secretOf: () => ({ secret: SECRET, hash: ORDERS.ton.want.hash }), funded: async () => ({ state: 'absent' }), lockOf: async () => ({ state: 'sent', transactions: ['ab'.repeat(32), TX] }), orderOf: async (tx) => orders(tx), orderOver: async () => true, time: async () => w.now } }); assert.equal(r.state, 'returned');
+});
+
+test('a service that repeats itself cannot keep the owner from their own look', async () => {
+  const back = world('ton', { acts: ['disclose'], position: { state: 'absent' } }); await back.run(); assert.ok(back.told.some((t) => t.step === 'return' && t.message)); const paid = world('ton', { acts: ['disclose'] }); assert.equal((await paid.run()).state, 'done');
+  const echo = world('ton', { acts: ['disclose', 'done'], answers: { release: () => ({ ok: false, reason: SECRET }), next: (w) => (w.names().includes('release') ? { ok: true, act: { step: SECRET, reason: SECRET } } : null) } }); await echo.run(); assert.ok(!JSON.stringify(echo.told).includes(SECRET));
+});
+
+test('the hash of the message in place of the transaction does not hide the lock, and an unread one is no end', async () => {
+  const run = (lock) => { const w = world('ton', { answers: { next: () => new Error('down'), start: () => new Error('down') } }); return w.run({ sign: async () => ({ transaction: 'cd'.repeat(32) }), io: { secretOf: () => ({ secret: SECRET, hash: ORDERS.ton.want.hash }), funded: async () => ({ state: 'absent' }), lockOf: async (q) => { w.looked = q; return lock; }, time: async () => w.now, orderOver: async () => false,
+    orderOf: async (tx) => { if (tx !== TX) throw new Error('transaction_unread'); return { hash: ORDERS.ton.want.hash, state: 'open', returns_at: 1, return_to: HALF }; } } }).then((r) => [r.state, w.told.some((t) => t.step === 'return'), w]); };
+  const [state, told, w] = await run({ state: 'sent', transactions: [TX] }); assert.deepEqual([state, told, w.kept.at(-1).transaction], ['open', true, TX]); assert.equal(w.looked.since, ORDERS.ton.quote.start_by - 435, 'from the order, not from the clock'); assert.equal((await run({ state: 'absent' }))[0], 'open');
+});
+
+test('money the other side took without paying is an alarm', async () => {
+  for (const from of ['ton', 'base']) { const w = world(from, { acts: ['wait'], position: { state: 'absent' }, base: { state: 'ended' }, order: { hash: ORDERS.ton.want.hash, state: 'ended' } }); assert.equal((await w.run()).state, 'open'); assert.ok(w.told.some((t) => t.step === 'alarm' && t.reason === 'unpaid'), from); }
 });
 
 test('a lost answer is asked for again, and a refused plan is told', async () => {
