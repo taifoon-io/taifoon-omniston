@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { baseTime, funded, payoutCall, SIDES } from '../src/index.mjs';
+import { Cell, beginCell } from '@ton/core';
+import { baseTime, funded, payoutCall, SIDES, termsOf, tonPosition } from '../src/index.mjs';
 
 // a real position on Base that paid its recipient, as one provider reads it (scripts/record-base.mjs)
 const { want, said } = JSON.parse(readFileSync(new URL('./base.json', import.meta.url), 'utf8'));
@@ -78,4 +79,16 @@ test('the payout call carries the secret and every term of the position, and no 
 test("Base's time is what two providers have reached, and one alone tells none", async () => {
   const at = (...times) => baseTime({ rpcs: ['0', '1', '2'], quorum: 2, send: async (rpc) => ({ json: async () => (times[rpc] ? { result: { timestamp: `0x${times[rpc].toString(16)}` } } : { error: {} }) }) });
   assert.equal(await at(100, 103, 101), 101); assert.equal(await at(100, null, 104), 100); assert.equal(await at(100, null, null), null);
+});
+
+test('the fee of the app that brought the order is read from what the other side locked: its amount and who gets it', () => {
+  const w = (n) => BigInt(n).toString(16).padStart(64, '0'); const hash = 'ab'.repeat(32); const app = `0x${'2'.repeat(40)}`;
+  const input = (fee) => `0x12345678${[0n, 1n, `0x${hash}`, `0x${'7'.repeat(40)}`, `0x${'8'.repeat(40)}`, SIDES.base.token.address, 11_963_297n, 0n, (180n << 64n) | (120n << 32n) | 1n, 288n, 128n, 7_178n, fee, `0x${'1'.repeat(40)}`, app].map(w).join('')}`.slice(2);
+  assert.deepEqual([termsOf(input(35_890n), hash, 100).app_fee, termsOf(input(35_890n), hash, 100).arrives], [{ units: 35_890n, address: app }, 11_920_229n]); assert.equal(termsOf(input(0n), hash, 100).app_fee, null);
+});
+test('on TON the same fee is a share the position names, with its owner', () => {
+  const { body } = JSON.parse(readFileSync(new URL('./ton-app-fee.json', import.meta.url), 'utf8')); const t = tonPosition(Cell.fromBase64(body)); const units = (t.funds * 1000n + 999_999n) / 1_000_000n;
+  assert.equal(t.app_fee.units, units); assert.match(t.app_fee.address, /^0:[0-9a-f]{64}$/); assert.ok(t.funds - t.arrives > units, 'the service takes its own fee beside it');
+  const m = Cell.fromBase64(body); const p = m.refs.at(-1); const again = (c, refs) => { const b = beginCell().storeBits(c.bits); refs.forEach((r) => b.storeRef(r)); return b.endCell(); }; const none = beginCell().storeUint(0, 34).storeUint(300, 32).storeUint(0, 32).endCell();
+  assert.equal(tonPosition(again(m, [...m.refs.slice(0, -1), again(p, [...p.refs.slice(0, 3), none])])).app_fee, null);
 });

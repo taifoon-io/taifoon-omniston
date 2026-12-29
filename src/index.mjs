@@ -55,7 +55,8 @@ function feeParams(from, fee) {
 }
 /**
  * The best live price of moving `units` from a side to the other. With `yours`, { address, pips }, the price holds a fee of yours: what arrives is smaller
- * by it. The order funds it, but its signed bytes do not name your address, so it is the service that pays it to you.
+ * by it. The order funds it, but what the owner signs
+ * does not name your address: the position of the other side does, and `funded` reads it there as `app_fee`, before any secret is out.
  */
 export async function quote(from, units, { yours, ...io } = {}) {
   const q = await ask('QuoteRpc.Quote', { input_asset: asset(from), output_asset: asset(other(from)), input_units: String(units), settlement_params: [{ order: {} }], ...feeParams(from, yours) },
@@ -285,7 +286,7 @@ export function termsOf(input, hash, time) {
   const w = input.slice(at).match(/.{64}/g) ?? []; if (w.length < 14 || BigInt(`0x${w[8]}`) !== 288n || BigInt(`0x${w[9]}`) !== 128n) return null;
   const n = (i) => BigInt(`0x${w[i]}`); const span = (stage) => Number((n(7) >> BigInt(stage * 32)) & 0xffffffffn);
   const locks = (n(7) & ((1n << 224n) - 1n)) | (BigInt(time) << 224n);
-  return { recipient: addr(w[2]), resolver: addr(w[3]), token: addr(w[4]), funds: n(5), arrives: n(5) - n(10) - n(11), opens_at: time + span(4), others_at: time + span(5), ends_at: time + span(6),
+  return { recipient: addr(w[2]), resolver: addr(w[3]), token: addr(w[4]), funds: n(5), arrives: n(5) - n(10) - n(11), app_fee: n(11) > 0n ? { units: n(11), address: addr(w[13]) } : null, opens_at: time + span(4), others_at: time + span(5), ends_at: time + span(6),
     data: `${SIG.address}${word(32)}${w.slice(0, 7).join('')}${word(locks)}${w.slice(8, 14).join('')}` };
 }
 
@@ -477,14 +478,15 @@ export async function sentOnTon({ message, valid_until }, { indexes = TON_INDEXE
   const transaction = said.find((r) => /^[0-9a-f]{64}$/.test(r.transaction ?? ''))?.transaction; if (transaction) return { state: 'sent', transaction };
   return { state: said.filter((r) => r.transaction === null && r.at > valid_until + PAST_S).length >= quorum ? 'never' : 'unknown' };
 }
-/** the terms of a position on TON from the message that opened it, or null: whom it pays, how much after the fees, and its two times (pure) */
+/** the terms of a position on TON from the message that opened it, or null: whom it pays, how much after the fees, the fee of the app that brought
+ *  the order (`app_fee`, or null) and its times (pure) */
 export function tonPosition(message) {
   try {
     const m = message.beginParse(); m.skip(96); const funds = m.loadCoins(); const p = message.refs.at(-1); const [terms, code, , fees] = p.refs; const t = terms.beginParse();
     if (p.beginParse().loadUint(32) !== 0xc0a5f0d9 || t.loadUint(32) !== 0x9439f10c || code.hash().toString('hex') !== POSITION_CODE) return null;
     const hash = t.loadBuffer(32).toString('hex'); const recipient = t.loadAddress().toRawString(); const first = t.loadUint(64); const others = t.loadUint(64); const back = t.loadUint(64);
-    const f = fees.beginParse(); f.loadMaybeAddress(); const cut = [f.loadUint(32), f.loadUint(32)].map((ppm) => (funds * BigInt(ppm) + 999_999n) / 1_000_000n); if (f.loadUint(32) !== 0) return null;
-    return { hash, recipient, funds, arrives: funds - cut[0] - cut[1], first, others, back };
+    const f = fees.beginParse(); const app = f.loadMaybeAddress(); const cut = [f.loadUint(32), f.loadUint(32)].map((ppm) => (funds * BigInt(ppm) + 999_999n) / 1_000_000n); if (f.loadUint(32) !== 0) return null;
+    return { hash, recipient, funds, arrives: funds - cut[0] - cut[1], app_fee: app && cut[0] > 0n ? { units: cut[0], address: app.toRawString() } : null, first, others, back };
   } catch { return null; } // reason: a lock that is no position has other cells
 }
 /** the position under `hash` that pays `recipient`, as one index shows it; `foreign` when all under this hash are somebody else's */
@@ -494,7 +496,7 @@ async function tonSays(index, { hash, recipient, arrives, now, from }, io) {
     if (!x.ok || x.op !== OP.taken) continue;
     const t = tonPosition(x.body()); if (t?.hash !== hash) continue; const position = x.out.find((m) => m.op === OP.opened)?.to;
     if (!position || x.source !== TON_USDT_WALLET || t.recipient !== recipient || t.arrives < BigInt(arrives) || !paysInTime(t.first, t.others, t.back)) { foreign = true; continue; }
-    const base = { position, transaction: x.hash, recipient, funds: t.funds, arrives: t.arrives, public_from: x.at + t.others, ends_at: x.at + t.back };
+    const base = { position, transaction: x.hash, recipient, funds: t.funds, arrives: t.arrives, app_fee: t.app_fee, public_from: x.at + t.others, ends_at: x.at + t.back };
     const end = all.find((e) => e.ok && e.source === position && e.op === OP.pays_out);
     if (end) { const paid = end.out.some((m) => { if (Number(m.op) !== PAYS) return false; const b = m.body().beginParse(); b.skip(96); return b.loadCoins() >= t.arrives && b.loadAddress().toRawString() === recipient; }); read.push({ state: paid ? 'paid' : 'ended', ...base }); continue; }
     if (base.ends_at <= now) { read.push({ state: 'ended', ...base }); continue; }
