@@ -19,6 +19,7 @@
 - `TONCENTER_API_KEY` and `TONAPI_KEY`: your own keys for the two indexes of TON.
 - `lockOnBase` reads where the USDC of an order from Base is: not taken, locked, returned in full or paid on.
 - `lockOnBase` with `since`, the time the order was made, finds its lock however long ago that was, and says up to which time nothing took the order.
+- `sentOnTon` says what became of a signed message to a wallet on TON: sent, with its transaction, or never, once its end is past and neither index knows it.
 - The README says what an order from Base needs before it runs, and who returns the USDC when it stops half way.
 - `funded` also says whether the position is `posted` to Ethereum.
 - A live test runs the whole life of an order from Base on the live contracts, simulated: taken, paid with the secret, returned, and who may do each when.

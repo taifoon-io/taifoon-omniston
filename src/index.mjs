@@ -368,18 +368,33 @@ const TON_USDT_WALLET = '0:4d8c50cd4eabdb281c584edb5464dd8af5bc2c10e2ae01dadf787
 const POSITION_CODE = 'd30423575384773abaad8d3c6f763898afa3d57a5693005904b7c61e95cee630';
 /** two independent indexes of TON, each with its own words for the same transaction; `body` is read only where it is needed */
 export const TON_INDEXES = [
-  { url: (a, n, from) => `https://toncenter.com/api/v3/transactions?sort=${from ? `asc&start_lt=${from}` : 'desc'}&limit=${n}&account=${encodeURIComponent(a)}`, take: (j) => j.transactions.filter((x) => x.mc_block_seqno && !x.emulated).map((x) => ({ at: x.now, hash: Buffer.from(x.hash, 'base64').toString('hex'), ok: !x.description?.aborted, source: low(x.in_msg?.source), op: x.in_msg?.opcode,
+  { head: ['https://toncenter.com/api/v3/masterchainInfo', (j) => j.last.gen_utime], message: (h) => `https://toncenter.com/api/v3/transactionsByMessage?direction=in&limit=1&msg_hash=${h}`, sent: (j) => (j.transactions[0] ? Buffer.from(j.transactions[0].hash, 'base64').toString('hex') : null),
+    url: (a, n, from) => `https://toncenter.com/api/v3/transactions?sort=${from ? `asc&start_lt=${from}` : 'desc'}&limit=${n}&account=${encodeURIComponent(a)}`, take: (j) => j.transactions.filter((x) => x.mc_block_seqno && !x.emulated).map((x) => ({ at: x.now, hash: Buffer.from(x.hash, 'base64').toString('hex'), ok: !x.description?.aborted, source: low(x.in_msg?.source), op: x.in_msg?.opcode,
     body: () => Cell.fromBase64(x.in_msg.message_content.body), out: x.out_msgs.map((m) => ({ op: m.opcode, to: low(m.destination), body: () => Cell.fromBase64(m.message_content.body) })) })) },
-  { url: (a, n, from) => `https://tonapi.io/v2/blockchain/accounts/${encodeURIComponent(a)}/transactions?limit=${n}${from ? `&sort_order=asc&after_lt=${BigInt(from) - 1n}` : ''}`, take: (j) => j.transactions.map((x) => ({ at: x.utime, hash: x.hash, ok: x.success === true && !x.aborted, source: low(x.in_msg?.source?.address), op: x.in_msg?.op_code,
+  { head: ['https://tonapi.io/v2/blockchain/masterchain-head', (j) => j.gen_utime], message: (h) => `https://tonapi.io/v2/blockchain/messages/${h}/transaction`, sent: (j) => j.hash, none: (status, j) => status === 404 && j?.error === 'transaction not found',
+    url: (a, n, from) => `https://tonapi.io/v2/blockchain/accounts/${encodeURIComponent(a)}/transactions?limit=${n}${from ? `&sort_order=asc&after_lt=${BigInt(from) - 1n}` : ''}`, take: (j) => j.transactions.map((x) => ({ at: x.utime, hash: x.hash, ok: x.success === true && !x.aborted, source: low(x.in_msg?.source?.address), op: x.in_msg?.op_code,
     body: () => Cell.fromBoc(Buffer.from(x.in_msg.raw_body, 'hex'))[0], out: x.out_msgs.map((m) => ({ op: m.op_code, to: low(m.destination?.address), body: () => Cell.fromBoc(Buffer.from(m.raw_body, 'hex'))[0] })) })) },
 ];
-async function indexed(index, account, n, { send = fetch, wait = 1_200, tonKeys }, from) {
-  const url = index.url(account, n, from);
+async function told(url, take, { send = fetch, wait = 1_200, tonKeys }, none = () => false) {
   for (let i = 0; i < 6; i++) {
-    const r = await send(url, tonAsk(url, tonKeys)); if (r.ok) return index.take(await r.json()); if (r.status !== 429 && r.status < 500) break;
+    const r = await send(url, tonAsk(url, tonKeys)); if (r.ok) return take(await r.json()); if (r.status !== 429 && r.status < 500) { if (none(r.status, await r.json())) return null; break; }
     await new Promise((done) => { setTimeout(done, wait); }); // both allow about one read a second
   }
   return fail('ton_unread');
+}
+const indexed = (index, account, n, io, from) => told(index.url(account, n, from), index.take, io);
+/** TON has to be this far past a message's end before its absence is final: the indexes write a block down some seconds after it */
+const PAST_S = 30;
+/**
+ * What became of a signed message to a wallet on TON, by its name (its normalized hash, 64 hex digits) and its end: `sent` with its transaction, or
+ * `never` once both indexes read TON past that end and neither knows it, for a wallet takes no message after its end. Anything else is `unknown`.
+ */
+export async function sentOnTon({ message, valid_until }, { indexes = TON_INDEXES, quorum = 2, ...io } = {}) {
+  if (!/^[0-9a-f]{64}$/.test(message) || !Number.isSafeInteger(valid_until)) fail('no_message');
+  const one = async (i) => { const at = Number(await told(...i.head, io)); return { at, transaction: await told(i.message(message), i.sent, io, i.none) }; };
+  const said = (await Promise.allSettled(indexes.map(one))).filter((r) => r.status === 'fulfilled').map((r) => r.value);
+  const transaction = said.find((r) => /^[0-9a-f]{64}$/.test(r.transaction ?? ''))?.transaction; if (transaction) return { state: 'sent', transaction };
+  return { state: said.filter((r) => r.transaction === null && r.at > valid_until + PAST_S).length >= quorum ? 'never' : 'unknown' };
 }
 /** the terms of a position on TON from the message that opened it, or null: whom it pays, how much after the fees, and its two times (pure) */
 export function tonPosition(message) {
