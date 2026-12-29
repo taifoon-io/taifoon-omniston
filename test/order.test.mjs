@@ -32,6 +32,12 @@ test('returned means the whole amount went back to the owner, and nothing less',
   const pays = (fn) => (j) => { for (const t of j.traces ?? []) for (const x of Object.values(t.transactions)) if (x.in_msg.opcode === '0x18fd128c') x.out_msgs = fn(x.out_msgs); return j; };
   assert.equal((await ask(pays(() => []))).state, 'ended'); await assert.rejects(ask((j) => { for (const t of j.traces ?? []) for (const x of Object.values(t.transactions)) if (x.in_msg.opcode === '0x18fd128c') x.in_msg.opcode = '0x0'; return j; }), /ton_unread/);
 });
+test('returned counts for the wallet that paid the USDT in, also when another one opened the order', async () => {
+  const back = JSON.parse(readFileSync(new URL('./returned-to-payer.json', import.meta.url), 'utf8')); // a real order: opened by one wallet, paid in by another, back with that one after 302 s
+  const ask = (change = (x) => x) => orderOf(back.transaction, { send: async (url) => ({ ok: true, json: async () => change(structuredClone(back.said[url.split('/v3/')[1]])) }) }); assert.equal((await ask()).state, 'returned');
+  const other = JSON.parse(readFileSync(new URL('./returned.json', import.meta.url), 'utf8')); const theirs = Object.values(other.said).flatMap((j) => j.traces ?? []).flatMap((t) => Object.values(t.transactions)).find((x) => x.in_msg?.opcode === '0x18fd128c').out_msgs;
+  assert.equal((await ask((j) => { for (const t of j.traces ?? []) for (const x of Object.values(t.transactions)) if (x.in_msg?.opcode === '0x18fd128c') x.out_msgs = theirs; return j; })).state, 'ended', 'paid to somebody else');
+});
 test('no order: another contract, a lock that failed, or a transaction the index does not show', async () => {
   assert.equal(await read(steps((x) => { if (x.account.toLowerCase() === TON_CONTRACT) x.account = `0:${'7'.repeat(64)}`; })), null);
   assert.equal(await read(steps((x) => { if (x.in_msg.opcode === '0xf240cd30') x.description.aborted = true; })), null);

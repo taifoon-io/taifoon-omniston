@@ -9,6 +9,7 @@
 - `check` reads a ninth fact: the order runs on Omniston's own contracts and code. Before, an order that sent the money to another account passed.
 - `check` reads the hash and the recipient of an order from Base at their own places, not anywhere in its bytes.
 - `check --from base --owner` says whether the wallet holds and has approved the amount, and gives the call that approves it.
+- `return` and `orderOf` say `returned` too when one wallet opened the order and another one paid the USDT in: it goes back to the one that paid.
 - `wallet` also says how many transactions of the wallet are mined (`sent`), so a caller can tell when its own approval is in.
 - `funded` reads TON too, for an order from Base: two independent indexes have to show the same position.
 - Two of the three default providers on Base now search logs over a quarter of an hour, so an order that no side took reads `absent`.

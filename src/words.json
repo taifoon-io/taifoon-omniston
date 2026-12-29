@@ -33,7 +33,7 @@
     "side_unknown": "→ not known: too few providers agree; keep the secret and ask again",
     "return": "→ send this message to any TON node: once the order's time is over, its whole amount goes back to the wallet that opened it",
     "return_reserved": "→ the other side has taken this order: follow it; it can be returned only if that run fails",
-    "return_returned": "→ this order is over: its whole amount went back to the wallet that opened it",
+    "return_returned": "→ this order is over: its whole amount went back to the wallet that paid it in",
     "return_ended": "→ this order is over: nothing is left in it to return"
   },
   "refusal": {

@@ -137,17 +137,17 @@ async function tonIndex(path, { send = fetch, wait = 1_200, tonKeys } = {}) {
   }
   return fail('ton_unread');
 }
-/** whether the step that ended an order sent the whole amount of its lock back to its owner */
-async function wentBack(end, { order, owner, taken }, io) {
+/** whether the step that ended an order sent the whole amount of its lock back to the wallet that paid it in: another one may have opened the order */
+async function wentBack(end, { order, taken }, io) {
   const steps = Object.values((await tonIndex(`traces?include_actions=false&tx_hash=${Buffer.from(end.hash, 'base64').toString('hex')}`, io)).traces?.[0]?.transactions ?? {});
   const paid = steps.find((x) => low(x.account) === TON_CONTRACT && low(x.in_msg?.source) === order && x.in_msg.opcode === OP.pays_out && !x.description?.aborted) ?? fail('ton_unread');
-  const amount = (body, i) => { const s = Cell.fromBase64(body).beginParse(); s.skip(i); return [s.loadCoins(), s.loadAddress().toRawString()]; }; const [locked] = amount(taken.in_msg.message_content.body, 96);
-  return paid.out_msgs.some((m) => Number(m.opcode) === PAYS && ((x) => x[1] === owner && x[0] === locked)(amount(m.message_content.body, 96)));
+  const amount = (body, i) => { const s = Cell.fromBase64(body).beginParse(); s.skip(i); return [s.loadCoins(), s.loadAddress().toRawString()]; }; const [locked, payer] = amount(taken.in_msg.message_content.body, 96);
+  return paid.out_msgs.some((m) => Number(m.opcode) === PAYS && ((x) => x[1] === payer && x[0] === locked)(amount(m.message_content.body, 96)));
 }
 /**
  * The order a lock on TON opened, from the hash of the lock's transaction: its contract, its terms and where it stands: `open` (nobody took it, or
  * a run failed), `reserved` (the other side is at it), `returned` (all of its
- * USDT went back to its owner) or `ended` (its USDT was paid on). `returns_at`: from then on `returnMessage` pays an open order's USDT back. Null while the
+ * USDT went back to the wallet that paid it in) or `ended` (its USDT was paid on). `returns_at`: from then on `returnMessage` pays an open order's USDT back. Null while the
  * chain shows no such order. One index says this, and a wrong word costs nothing: the message can pay the order's owner only.
  */
 export async function orderOf(transaction, io) {
@@ -160,7 +160,7 @@ export async function orderOf(transaction, io) {
   const { transactions } = await tonIndex(`transactions?limit=20&sort=desc&account=${encodeURIComponent(order)}`, io); const ran = transactions.filter((x) => !x.description?.aborted); const last = ran[0] ?? first;
   // an order is over only when it told the service's contract to pay its USDT out; after a run that failed it still holds it
   const end = ran.find((x) => x.out_msgs?.some((m) => m.opcode === OP.pays_out && low(m.destination) === TON_CONTRACT));
-  return { order, owner: owners[0], ...rest, opened_at: first.now, returns_at: first.now + RUNS_FOR, state: end ? (await wentBack(end, { order, owner: owners[0], taken }, io) ? 'returned' : 'ended') : last.in_msg?.opcode === OP.reserved ? 'reserved' : 'open' };
+  return { order, owner: owners[0], ...rest, opened_at: first.now, returns_at: first.now + RUNS_FOR, state: end ? (await wentBack(end, { order, taken }, io) ? 'returned' : 'ended') : last.in_msg?.opcode === OP.reserved ? 'reserved' : 'open' };
 }
 
 /**
