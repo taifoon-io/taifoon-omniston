@@ -49,3 +49,8 @@ test('no order: another contract, a lock that failed, or a transaction the index
   assert.equal(await read((j) => (j.traces ? { traces: [] } : j)), null);
   await assert.rejects(read(undefined, 'ab'.repeat(32)), /ton_unread/); await assert.rejects(read(undefined, 'x'), /no_transaction/);
 });
+test('messages the contract refused cannot hide where an order stands', async () => {
+  const key = Object.keys(said).find((k) => k.startsWith('transactions?')); const { transactions } = said[key]; const junk = Array.from({ length: 150 }, (_, i) => ({ now: 1, hash: `junk${i}`, in_msg: { opcode: '0x00000001' }, out_msgs: [], description: { aborted: true } })); const all = [...junk, ...transactions.slice(-2)];
+  const asked = []; const o = await orderOf(transaction, { send: async (url) => { const path = url.split('/v3/')[1]; if (!path.startsWith('transactions?')) return { ok: true, json: async () => structuredClone(said[path]) }; const q = new URLSearchParams(path.split('?')[1]); asked.push(q.get('limit')); const from = Number(q.get('offset') ?? 0); return { ok: true, json: async () => ({ transactions: structuredClone(all.slice(from, from + Number(q.get('limit')))) }) }; } });
+  assert.equal(o.state, 'reserved'); assert.deepEqual(asked, ['20', '100', '100']);
+});

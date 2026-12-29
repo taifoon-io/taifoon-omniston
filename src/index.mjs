@@ -215,7 +215,10 @@ export async function orderOf(transaction, io) {
   if (!taken || !first) return null;
   let terms; try { terms = orderTerms(Cell.fromBase64(taken.in_msg.message_content.body).refs.at(-1)); } catch { return null; } // reason: an order within TON has other cells
   const { owners, ...rest } = terms; const order = low(first.account);
-  const { transactions } = await tonIndex(`transactions?limit=20&sort=desc&account=${encodeURIComponent(order)}`, io); const ran = transactions.filter((x) => !x.description?.aborted); const last = ran[0] ?? first;
+  // anyone may send the order's contract messages it refuses, so its steps are read back to the one that opened it
+  const path = (n, skip) => `transactions?limit=${n}&sort=desc&account=${encodeURIComponent(order)}${skip ? `&offset=${skip}` : ''}`; const { transactions } = await tonIndex(path(20, 0), io); let more = transactions.length === 20;
+  while (more && !transactions.some((x) => x.hash === first.hash)) { if (transactions.length > 2_000) fail('ton_unread'); const next = (await tonIndex(path(100, transactions.length), io)).transactions; transactions.push(...next); more = next.length === 100; }
+  const ran = transactions.filter((x) => !x.description?.aborted); const last = ran[0] ?? first;
   // an order is over only when it told the service's contract to pay its USDT out; after a run that failed it still holds it
   const end = ran.find((x) => x.out_msgs?.some((m) => m.opcode === OP.pays_out && low(m.destination) === TON_CONTRACT));
   const state = end ? (await wentBack(end, { order, taken }, io) ? 'returned' : 'ended') : last.in_msg?.opcode === OP.reserved ? 'reserved' : 'open'; const run = state === 'reserved' ? low(last.out_msgs?.find((m) => m.opcode === OP.half)?.destination) || null : null;
@@ -448,12 +451,14 @@ export const TON_INDEXES = [
   { holds: [(a) => `https://toncenter.com/api/v3/jetton/wallets?limit=1&owner_address=${encodeURIComponent(a)}&jetton_address=${encodeURIComponent(SIDES.ton.token.address)}`, (j) => BigInt(j.jetton_wallets[0]?.balance ?? 0)],
     gram: [(a) => `https://toncenter.com/api/v3/accountStates?include_boc=false&address=${encodeURIComponent(a)}`, (j) => BigInt(j.accounts[0]?.balance ?? 0)],
     head: ['https://toncenter.com/api/v3/masterchainInfo', (j) => j.last.gen_utime], message: (h) => `https://toncenter.com/api/v3/transactionsByMessage?direction=in&limit=1&msg_hash=${h}`, sent: (j) => (j.transactions[0] ? Buffer.from(j.transactions[0].hash, 'base64').toString('hex') : null),
-    url: (a, n, from) => `https://toncenter.com/api/v3/transactions?sort=${from ? `asc&start_lt=${from}` : 'desc'}&limit=${n}&account=${encodeURIComponent(a)}`, take: (j) => j.transactions.filter((x) => x.mc_block_seqno && !x.emulated).map((x) => ({ at: x.now, hash: Buffer.from(x.hash, 'base64').toString('hex'), ok: !x.description?.aborted, source: low(x.in_msg?.source), op: x.in_msg?.opcode,
+    older: (a, n, lt) => `https://toncenter.com/api/v3/transactions?sort=desc&limit=${n}&end_lt=${BigInt(lt) - 1n}&account=${encodeURIComponent(a)}`,
+    url: (a, n, from) => `https://toncenter.com/api/v3/transactions?sort=${from ? `asc&start_lt=${from}` : 'desc'}&limit=${n}&account=${encodeURIComponent(a)}`, take: (j) => j.transactions.filter((x) => x.mc_block_seqno && !x.emulated).map((x) => ({ at: x.now, lt: x.lt, hash: Buffer.from(x.hash, 'base64').toString('hex'), ok: !x.description?.aborted, source: low(x.in_msg?.source), op: x.in_msg?.opcode,
     body: () => Cell.fromBase64(x.in_msg.message_content.body), out: x.out_msgs.map((m) => ({ op: m.opcode, to: low(m.destination), body: () => Cell.fromBase64(m.message_content.body) })) })) },
   { holds: [(a) => `https://tonapi.io/v2/accounts/${encodeURIComponent(a)}/jettons/${encodeURIComponent(SIDES.ton.token.address)}`, (j) => BigInt(j.balance), (status, j) => status === 404 && /has no jetton wallet/.test(j?.error)],
     gram: [(a) => `https://tonapi.io/v2/accounts/${encodeURIComponent(a)}`, (j) => BigInt(j.balance)],
     head: ['https://tonapi.io/v2/blockchain/masterchain-head', (j) => j.gen_utime], message: (h) => `https://tonapi.io/v2/blockchain/messages/${h}/transaction`, sent: (j) => j.hash, none: (status, j) => status === 404 && j?.error === 'transaction not found',
-    url: (a, n, from) => `https://tonapi.io/v2/blockchain/accounts/${encodeURIComponent(a)}/transactions?limit=${n}${from ? `&sort_order=asc&after_lt=${BigInt(from) - 1n}` : ''}`, take: (j) => j.transactions.map((x) => ({ at: x.utime, hash: x.hash, ok: x.success === true && !x.aborted, source: low(x.in_msg?.source?.address), op: x.in_msg?.op_code,
+    older: (a, n, lt) => `https://tonapi.io/v2/blockchain/accounts/${encodeURIComponent(a)}/transactions?limit=${n}&before_lt=${lt}`,
+    url: (a, n, from) => `https://tonapi.io/v2/blockchain/accounts/${encodeURIComponent(a)}/transactions?limit=${n}${from ? `&sort_order=asc&after_lt=${BigInt(from) - 1n}` : ''}`, take: (j) => j.transactions.map((x) => ({ at: x.utime, lt: x.lt, hash: x.hash, ok: x.success === true && !x.aborted, source: low(x.in_msg?.source?.address), op: x.in_msg?.op_code,
     body: () => Cell.fromBoc(Buffer.from(x.in_msg.raw_body, 'hex'))[0], out: x.out_msgs.map((m) => ({ op: m.op_code, to: low(m.destination?.address), body: () => Cell.fromBoc(Buffer.from(m.raw_body, 'hex'))[0] })) })) },
 ];
 async function told(url, take, { send = fetch, wait = 1_200, tonKeys }, none = () => false) {
@@ -498,15 +503,22 @@ export async function sentOnTon({ message, valid_until }, { indexes = TON_INDEXE
   const transaction = said.find((r) => /^[0-9a-f]{64}$/.test(r.transaction ?? ''))?.transaction; if (transaction) return { state: 'sent', transaction };
   return { state: said.filter((r) => r.transaction === null && r.at > valid_until + PAST_S).length >= quorum ? 'never' : 'unknown' };
 }
+/** how far two clocks may differ here, and how many pages of a busy wallet are read */
+const APART_S = 300; const PAGES_MOST = 20;
 /**
- * Whether a wallet on TON sent the message of an order built for it, by the very bytes (`payload`) that reached its USDT wallet between two times: `sent`
- * with the transaction, or `absent` once both indexes read that whole time and show none. Anything else is `unknown`. `orderOf` then says what it opened.
+ * Whether a wallet on TON sent the message of an order built for it, by the very bytes (`payload`) that reached its USDT wallet: `sent` with every such
+ * transaction, the oldest first (a wallet may send one twice, and the contract sends the second amount back), or `absent` once both indexes read the whole
+ * time from `since` to past `until` and show none. Anything else is `unknown`. `orderOf` then says which of them opened the order.
  */
 export async function lockOf({ owner, payload, since, until }, { indexes = TON_INDEXES, ...io } = {}) {
-  const account = tonTokenWallet(owner); const want = Cell.fromHex(payload).hash(); const from = since - PAST_S; const same = (x) => { try { return x.body().hash().equals(want); } catch { return false; } }; // reason: a message without a body is not this one
-  const one = async (i) => { const at = Number(await told(...i.head, io)); const rows = await indexed(i, account, 100, io); return { found: rows.find((x) => x.op === SENDS && x.ok && x.at >= from && same(x))?.hash, whole: at > until + PAST_S && (rows.length < 100 || rows.at(-1).at < from) }; };
-  const said = (await Promise.allSettled(indexes.map(one))).filter((r) => r.status === 'fulfilled').map((r) => r.value); const transaction = said.find((r) => r.found)?.found;
-  return transaction ? { state: 'sent', transaction } : { state: said.length > 1 && said.every((r) => r.whole) ? 'absent' : 'unknown' };
+  const account = tonTokenWallet(owner); const want = Cell.fromHex(payload).hash(); const same = (x) => { try { return x.body().hash().equals(want); } catch { return false; } }; // reason: a message without a body is not this one
+  const one = async (i) => {
+    const at = Number(await told(...i.head, io)); const found = []; let whole = false; let lt = null;
+    for (let page = 0; page < PAGES_MOST && !whole; page++) { const rows = await told(lt === null ? i.url(account, 100) : i.older(account, 100, lt), i.take, io); found.push(...rows.filter((x) => x.op === SENDS && x.ok && same(x)).map((x) => x.hash)); whole = rows.length < 100 || rows.at(-1).at < since - APART_S; lt = rows.at(-1)?.lt; }
+    return { found, whole: whole && at > until + PAST_S };
+  };
+  const said = (await Promise.allSettled(indexes.map(one))).filter((r) => r.status === 'fulfilled').map((r) => r.value); const transactions = [...new Set(said.flatMap((r) => r.found.reverse()))];
+  return transactions.length ? { state: 'sent', transactions } : { state: said.length > 1 && said.every((r) => r.whole) ? 'absent' : 'unknown' };
 }
 /** the terms of a position on TON from the message that opened it, or null: whom it pays, how much after the fees, the fee of the app that brought
  *  the order (`app_fee`, or null) and its times (pure) */

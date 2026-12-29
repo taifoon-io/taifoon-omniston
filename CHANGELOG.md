@@ -4,7 +4,9 @@
 
 - `orderOf` names the contract a return goes to (`return_to`). An order the other side reserved and then left is returned by the contract that holds the run, 300 s after
   the reservation; `return` gives the message for it. Before, that money had no way back here.
-- `lockOf` finds out whether a wallet on TON sent the message of its order, when nobody named the transaction.
+- `lockOf` finds the transactions in which a wallet on TON sent the message of its order, when nobody named them. A message sent twice opens one order; the contract sends the
+  second amount back.
+- `orderOf` reads past messages the order's contract refused, so they cannot hide where the order stands.
 - An answer of the service in another shape ends the call as `unreadable`. It ended the process.
 - `follow` says that an open order is in progress. The service leaves that status out, and it was shown as a dash.
 - `return` gives the message that ends an order on TON which did not run and pays its owner back. It finds the order from the transaction that locked the USDT,
