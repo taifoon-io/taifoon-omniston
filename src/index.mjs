@@ -204,13 +204,14 @@ async function baseRpc(calls, { rpc, send = fetch }) {
 /**
  * Whether a wallet can fill its order from Base: `ready`, `no_money`, `no_approval`, or `unknown` when too few providers agree. An order from Base is
  * only a signature, so without the approval it never runs. `approve` is the call that gives it, for exactly this amount; you send it yourself.
+ * `sent`: how many transactions of the wallet are mined, as `quorum` providers have seen at least. Yours with number n is in once `sent` is above n.
  */
 export async function wallet({ owner, units }, { rpcs = SIDES.base.rpcs, quorum = SIDES.base.quorum, send } = {}) {
   const token = SIDES.base.token.address; const call = (data) => ['eth_call', { to: token, data }, 'latest']; const approve = { to: token, data: `${SIG.approve}${word(BASE_ORDERS)}${word(units)}` };
-  const said = (await Promise.allSettled(rpcs.map((rpc) => baseRpc([call(`${SIG.balance}${word(owner)}`), call(`${SIG.allowance}${word(owner)}${word(BASE_ORDERS)}`)], { rpc, send })))).filter((r) => r.status === 'fulfilled')
-    .map(({ value: [holds, approved] }) => ({ state: BigInt(holds) < units ? 'no_money' : BigInt(approved) < units ? 'no_approval' : 'ready', holds: BigInt(holds), approved: BigInt(approved) }));
+  const said = (await Promise.allSettled(rpcs.map((rpc) => baseRpc([call(`${SIG.balance}${word(owner)}`), call(`${SIG.allowance}${word(owner)}${word(BASE_ORDERS)}`), ['eth_getTransactionCount', owner, 'latest']], { rpc, send })))).filter((r) => r.status === 'fulfilled')
+    .map(({ value: [holds, approved, sent] }) => ({ sent: Number(sent), state: BigInt(holds) < units ? 'no_money' : BigInt(approved) < units ? 'no_approval' : 'ready', holds: BigInt(holds), approved: BigInt(approved) }));
   const same = said.filter((r) => said.filter((o) => o.state === r.state && o.holds === r.holds && o.approved === r.approved).length >= quorum);
-  return same.length ? { ...same[0], ...(same[0].state === 'no_approval' ? { approve } : {}), providers: same.length } : { state: 'unknown' };
+  return same.length ? { ...same[0], sent: said.map((r) => r.sent).sort((a, b) => b - a)[quorum - 1], ...(same[0].state === 'no_approval' ? { approve } : {}), providers: same.length } : { state: 'unknown' };
 }
 
 /** the terms of a position on Base as its transaction carries them: the eight words from the order's hash on, then the fees (pure) */

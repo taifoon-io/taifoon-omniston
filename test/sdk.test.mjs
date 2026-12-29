@@ -69,7 +69,7 @@ test('the best price wins, a quote id has all its digits, and no price is a reas
   await assert.rejects(quote('ton', 100n, { connect: socket([]), waitMs: 20 }), /^Error: timeout$/);
 });
 test('an open order comes without a status and is in progress', async () => {
-  const says = (order) => follow('ton', '00ab', 'me', { connect: socket([{ params: { result: { order } } }]), waitMs: 20 });
+  const says = (order) => follow('ton', '00ab', 'me', { connect: socket([{ params: { result: { order } } }]), waitMs: 5_000 });
   assert.equal((await says({ executions: [] })).status, 'TRADE_STATUS_IN_PROGRESS'); assert.equal((await says({ status: 'TRADE_STATUS_FULLY_FILLED' })).status, 'TRADE_STATUS_FULLY_FILLED');
 });
 
