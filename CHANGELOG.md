@@ -16,6 +16,7 @@
 - `lockOnBase` reads where the USDC of an order from Base is: not taken, locked, returned in full or paid on.
 - The README says what an order from Base needs before it runs, and who returns the USDC when it stops half way.
 - `funded` also says whether the position is `posted` to Ethereum.
+- A live test runs the whole life of an order from Base on the live contracts, simulated: taken, paid with the secret, returned, and who may do each when.
 
 ## 0.1.0
 
