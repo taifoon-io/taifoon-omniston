@@ -35,3 +35,13 @@ test('with its transaction it is read at any later time, and a transaction that 
   assert.equal((await ask(BACK, { block: undefined, transaction: back.transaction }, { all: late })).state, 'returned'); assert.equal((await ask(PAID, { block: undefined, transaction: paid.transaction }, { all: late })).state, 'ended');
   assert.deepEqual(await ask(BACK, { block: undefined, transaction: paid.transaction }, { all: late }), { state: 'unknown' });
 });
+test('from the time the order was made it is found however late, and nothing found names the time it was read to', async () => {
+  const LOCK = Number(Object.values(said).flat().find((l) => l?.transactionHash && l.topics?.[1] === undefined && l.data?.includes(BACK.want.hash))?.blockNumber); const T = 1_700_000_000; const timeOf = (n) => T + Math.floor((n - LOCK) / 5); const logs = Object.entries(said).filter(([k]) => k.startsWith('eth_getLogs')).flatMap(([, v]) => v);
+  const chain = (tip, pace = timeOf) => (m, p, x) => { if (m === 'eth_getBlockByNumber') { const n = p[0] === 'latest' ? tip : Number(p[0]); return { number: `0x${n.toString(16)}`, timestamp: `0x${pace(n).toString(16)}` }; }
+    if (m === 'eth_getLogs') return logs.filter((l, i) => l.address === p[0].address && logs.findIndex((o) => o.transactionHash === l.transactionHash && o.logIndex === l.logIndex) === i && Number(l.blockNumber) >= Number(p[0].fromBlock) && Number(l.blockNumber) <= Number(p[0].toBlock)); return x; };
+  const at = (tip, w = {}, lies = {}) => ask(BACK, { block: undefined, since: T - 60, ...w }, { a: chain(tip), b: chain(tip), c: chain(tip), ...lies }); assert.ok(LOCK > 0);
+  for (const later of [2_000, 5_000, 90_000, 4_000_000]) assert.equal((await at(LOCK + later)).state, 'returned', `${later} blocks later`);
+  const none = { hash: 'ab'.repeat(32) }; assert.deepEqual(await at(LOCK + 100, none), { state: 'absent', read_to: T + 20 }); const late = await at(LOCK + 90_000, none); assert.equal(late.state, 'absent'); assert.ok(Math.abs(late.read_to - (T + 820)) <= 10);
+  assert.equal((await at(LOCK + 2_000, none, { b: chain(LOCK + 50), c: chain(LOCK + 100) })).read_to, T + 20, 'two providers have read that far, one alone does not count');
+  assert.equal((await at(LOCK + 2_000, none, { b: () => null, c: () => null })).state, 'unknown'); assert.equal((await at(LOCK + 90_000, none, { a: chain(LOCK + 90_000, (n) => T + Math.floor((n - LOCK) / 50)), b: chain(LOCK + 90_000, (n) => T + Math.floor((n - LOCK) / 50)), c: () => null })).state, 'unknown', 'blocks that do not reach back to the order prove nothing');
+});

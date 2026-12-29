@@ -15,6 +15,7 @@
 - `funded` refuses a position whose payout opens too late to reach its recipient before it can be cancelled.
 - `TONCENTER_API_KEY` and `TONAPI_KEY`: your own keys for the two indexes of TON.
 - `lockOnBase` reads where the USDC of an order from Base is: not taken, locked, returned in full or paid on.
+- `lockOnBase` with `since`, the time the order was made, finds its lock however long ago that was, and says up to which time nothing took the order.
 - The README says what an order from Base needs before it runs, and who returns the USDC when it stops half way.
 - `funded` also says whether the position is `posted` to Ethereum.
 - A live test runs the whole life of an order from Base on the live contracts, simulated: taken, paid with the secret, returned, and who may do each when.
