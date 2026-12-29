@@ -23,7 +23,7 @@
   },
   "scripts": {
     "start": "node bin/cli.mjs",
-    "test": "node --test test/sdk.test.mjs test/fee.test.mjs test/funded.test.mjs test/order.test.mjs test/ton.test.mjs test/sent.test.mjs test/wallet.test.mjs test/base-lock.test.mjs test/cli.test.mjs",
+    "test": "node --test test/sdk.test.mjs test/fee.test.mjs test/funded.test.mjs test/order.test.mjs test/ton.test.mjs test/sent.test.mjs test/lock-of.test.mjs test/wallet.test.mjs test/base-lock.test.mjs test/cli.test.mjs",
     "test:live": "node --test test/live.test.mjs test/life.live.test.mjs",
     "demo": "node bin/cli.mjs demo",
     "prepublishOnly": "npm test"
