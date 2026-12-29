@@ -65,7 +65,7 @@ export async function quote(from, units, { yours, ...io } = {}) {
 /** the service's quote as this package reads it (pure) */
 export function quoteOf(from, q) {
   const yours = BigInt(q.integrator_fee_units ?? 0); const fee = BigInt(q.protocol_fee_units ?? 0) + yours; const gives = BigInt(q.input_units); const arrives = BigInt(q.output_units);
-  need(q.order?.htlc_hashing_function === KECCAK, 'unknown_hash_function');
+  need(q.order?.htlc_hashing_function === KECCAK, 'unknown_hash_function'); need(/^[0-9a-f]{1,64}$/.test(q.quote_id), 'unreadable');
   return { quote_id: q.quote_id.padStart(64, '0'), sent_id: q.quote_id, from, to: other(from), gives, arrives, funds: arrives + fee, fee, yours, cost: gives - arrives, seconds: Number(q.estimated_settlement_duration ?? 0),
     ton_gas: from === 'ton' ? BigInt(q.estimated_gas_consumption ?? 0) : 0n, start_by: Number(q.order.trade_start_deadline ?? 0) };
 }
@@ -118,7 +118,7 @@ function baseSame(q, { owner, recipient, hash }, t, ext) {
 export function checkOrder(q, { owner, recipient, hash }, built, { now = Date.now() / 1000 } = {}) {
   const out = []; const say = (check, ok) => out.push({ check, ok: ok === true });
   const read = (f) => { try { return f(); } catch { return null; } }; // reason: bytes of another shape hold nothing to check, so every check of them fails
-  say('time', q.start_by > now && q.start_by <= now + LIFE_S); say('fee', q.fee === feeOf(q));
+  say('time', q.start_by > now && q.start_by <= now + LIFE_S); say('fee', q.fee === feeOf(q) && (q.yours ?? 0n) === share(q.funds, q.yours_pips ?? 0));
   if (q.from === 'ton') {
     const o = built.messages?.length === 1 ? read(() => tonOrder(built.messages[0].payload)) : null;
     const m = built.messages?.[0]; say('nothing_else', built.messages?.length === 1 && read(() => Cell.fromHex(m.payload).equals(tonBody(q, { owner, recipient, hash })))); const attach = read(() => BigInt(m.send_amount));
