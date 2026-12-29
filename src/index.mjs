@@ -47,10 +47,10 @@ function ask(method, params, take, { waitMs = 15_000, settleMs = 0, better = () 
   });
 }
 
-/** a fee of yours on an order, as the service takes it: `pips` in millionths of what arrives, at most 1 %, for an `address` on the side it arrives at */
+/** a fee of yours on an order, as the service takes it: `pips` in millionths of what arrives, in steps of ten and at most 1 %, for an `address` on the side it arrives at */
 function feeParams(from, fee) {
   if (!fee) return {};
-  const address = accountOf(other(from), fee.address); need(address && Number.isInteger(fee.pips) && fee.pips > 0 && fee.pips <= 10_000, 'fee_terms');
+  const address = accountOf(other(from), fee.address); need(address && Number.isInteger(fee.pips) && fee.pips > 0 && fee.pips <= 10_000 && fee.pips % 10 === 0, 'fee_terms');
   return { integrator_address: { [other(from)]: address }, integrator_fee_pips: fee.pips };
 }
 /**
@@ -60,7 +60,7 @@ function feeParams(from, fee) {
 export async function quote(from, units, { yours, ...io } = {}) {
   const q = await ask('QuoteRpc.Quote', { input_asset: asset(from), output_asset: asset(other(from)), input_units: String(units), settlement_params: [{ order: {} }], ...feeParams(from, yours) },
     (m) => { const r = m.params?.result; return r?.quote_updated ?? (r?.no_quote ? 'no_quote' : null); }, { settleMs: 1_000, better: (a, b) => !b || BigInt(a.output_units) >= BigInt(b.output_units), ...io });
-  return quoteOf(from, q);
+  return { ...quoteOf(from, q), yours_pips: yours?.pips ?? 0 };
 }
 /** the service's quote as this package reads it (pure) */
 export function quoteOf(from, q) {
@@ -79,13 +79,49 @@ export async function build(q, { owner, recipient, hash }, io) {
   return ask(q.from === 'ton' ? 'TonRpc.BuildEscrowTransfer' : 'EvmRpc.BuildOrderPayload', p, (m) => (m.id === 1 ? m.result : null), io);
 }
 
-/** what an order's bytes say, against what was asked: [{ check, ok }]. Read from the bytes alone, never from the service's description (pure) */
-export function checkOrder(q, { owner, recipient, hash }, built) {
+/** the parts of an order the service never changes: the extension of one from Base, and one from TON whole */
+const FIXED = JSON.parse(readFileSync(new URL('./orders.json', import.meta.url), 'utf8')); const TON_ORDER = Cell.fromHex(FIXED.ton);
+/** an order can be taken for this long after it begins (Base), and its quote ends at most this far ahead */
+const LIFE_S = 315;
+const share = (units, pips) => (units * BigInt(pips) + 999_999n) / 1_000_000n; const servicePips = (q) => 300 + (q.yours_pips ?? 0) / 10;
+/** the fees of an order by its own terms: 0.03 % and a tenth of yours for the service, and yours */
+const feeOf = (q) => share(q.funds, servicePips(q)) + share(q.funds, q.yours_pips ?? 0);
+/** a cell again with `hex` written over it at bit `at`, and other refs */
+const over = (cell, at, hex, refs = cell.refs) => { const s = cell.beginParse(); let b = beginCell().storeBits(s.loadBits(at)).storeBuffer(Buffer.from(hex, 'hex')); s.skip(hex.length * 4); b = b.storeBits(s.loadBits(s.remainingBits)); refs.forEach((r) => { b = b.storeRef(r); }); return b.endCell(); };
+/** the whole body of an order from TON as it has to be for these terms: any other bit, field or cell gives another one (pure) */
+function tonBody(q, { owner, recipient, hash }) {
+  const [terms, code, back] = TON_ORDER.refs; const [source] = terms.refs; const [condition, lock] = source.refs; const me = owner.slice(2);
+  const target = beginCell().storeUint(8453, 64).storeBuffer(Buffer.from(SIDES.base.token.address.slice(2), 'hex')).storeBuffer(Buffer.from(recipient.slice(2), 'hex')).storeCoins(q.funds).endCell();
+  const fees = beginCell().storeUint(0, 34).storeUint(servicePips(q), 32).storeUint(0, 32).endCell();
+  const locked = over(source, 0, '', [condition, over(lock, 32, hash, [over(lock.refs[0], 11, me)])]);
+  const order = over(over(TON_ORDER, 32, q.quote_id), 300, me, [over(terms, 0, '', [locked, target]), code, over(back, 278, me), fees]);
+  return beginCell().storeUint(0x0f8a7ea5, 32).storeUint(BigInt(`0x${q.quote_id.slice(-16)}`), 64).storeCoins(q.gives).storeAddress(Address.parse(TON_CONTRACT)).storeAddress(Address.parse(owner)).storeBit(0).storeCoins(FORWARDS).storeBit(1).storeRef(order).endCell();
+}
+/** the Gram an order from TON hands on to the service's contract, in nanogram */
+const FORWARDS = 300_000_000n;
+const ORDER_FIELDS = 'uint256 salt,address maker,address receiver,address makerAsset,address takerAsset,uint256 makingAmount,uint256 takingAmount,uint256 makerTraits'; const DOMAIN_FIELDS = 'string name,string version,uint256 chainId,address verifyingContract';
+/** whether an order from Base is, as a whole, the one these terms make: its number is free, it ends within 30 s of its quote's end, its price clock starts
+ *  within 30 s, and nothing else may differ (pure) */
+function baseSame(q, { owner, recipient, hash }, t, ext) {
+  const fields = (l) => l.map((f) => `${f.type} ${f.name}`).join(','); const at = (n) => n.toString(16).padStart(8, '0'); const m = t.message; const traits = BigInt(m.makerTraits); const nonce = (traits >> 120n) & 0xffffffffffn; const end = Number((traits >> 80n) & 0xffffffffffn); const start = end - LIFE_S;
+  const opens = ext.readUInt32BE(ext.indexOf(Buffer.from(BASE_CONTRACT.slice(2), 'hex')) + 27); const fee = `${((q.yours_pips ?? 0) / 10).toString(16).padStart(4, '0')}64${Math.floor(servicePips(q) / 10).toString(16).padStart(4, '0')}`;
+  const whole = FIXED.base.extension.replaceAll('{opens}', at(opens)).replaceAll('{fee}', fee).replace('{start}', at(start)).replace('{hash}', hash).replace('{recipient}', recipient.slice(2)).replace('{quote}', q.quote_id);
+  const want = { salt: BigInt(`0x${Buffer.from(keccak_256(ext)).subarray(12).toString('hex')}`), maker: owner, receiver: FIXED.base.receiver, makerAsset: SIDES.base.token.address, takerAsset: FIXED.base.taker_asset, makingAmount: q.gives, takingAmount: q.funds, makerTraits: (BigInt(`0x${FIXED.base.flags}`) << 200n) | (nonce << 120n) | (BigInt(end) << 80n) };
+  return end >= q.start_by && end <= q.start_by + 30 && ext.toString('hex') === whole && opens >= start && opens <= start + 30 && t.primaryType === 'Order' && Object.keys(t.types).sort().join() === 'EIP712Domain,Order' && fields(t.types.Order) === ORDER_FIELDS && fields(t.types.EIP712Domain) === DOMAIN_FIELDS
+    && Object.keys(t.domain).length === 4 && t.domain.name === '1inch Limit Order Protocol' && t.domain.version === '4' && Number(t.domain.chainId) === 8453 && String(t.domain.verifyingContract).toLowerCase() === BASE_ORDERS && Object.keys(m).length === 8 && Object.entries(want).every(([k, v]) => String(m[k]).toLowerCase() === String(v));
+}
+
+/**
+ * What an order's bytes say, against what was asked: [{ check, ok }]. Read from the bytes alone, never from the service's description (pure). The single
+ * checks name a field that is wrong; `nothing_else` builds the whole order again from your terms and fails for any other difference. `now` in unix seconds.
+ */
+export function checkOrder(q, { owner, recipient, hash }, built, { now = Date.now() / 1000 } = {}) {
   const out = []; const say = (check, ok) => out.push({ check, ok: ok === true });
   const read = (f) => { try { return f(); } catch { return null; } }; // reason: bytes of another shape hold nothing to check, so every check of them fails
+  say('time', q.start_by > now && q.start_by <= now + LIFE_S); say('fee', q.fee === feeOf(q));
   if (q.from === 'ton') {
     const o = built.messages?.length === 1 ? read(() => tonOrder(built.messages[0].payload)) : null;
-    const m = built.messages?.[0]; const attach = read(() => BigInt(m.send_amount));
+    const m = built.messages?.[0]; say('nothing_else', built.messages?.length === 1 && read(() => Cell.fromHex(m.payload).equals(tonBody(q, { owner, recipient, hash })))); const attach = read(() => BigInt(m.send_amount));
     say('one_message', built.messages?.length === 1); say('own_token_wallet', Boolean(m) && accountOf('ton', m.target_address) === read(() => tonTokenWallet(owner))); say('attaches', attach !== null && attach > 0n && attach <= ATTACH_MOST);
     say('contract', o?.to === TON_CONTRACT && o.code === ORDER_CODE && o.condition === ORDER_CONDITION);
     say('gives', o?.gives === q.gives); say('funds', o?.funds === q.funds); say('token', o?.token === SIDES.base.token.address && o?.chain === 8453n);
@@ -98,7 +134,7 @@ export function checkOrder(q, { owner, recipient, hash }, built) {
   say('gives', String(m.makingAmount) === String(q.gives)); say('funds', String(m.takingAmount) === String(q.funds));
   // the order's salt carries the hash of the extension, so a signature on the order also fixes the recipient and the secret's hash
   say('signature_covers_extension', ext.length > 0 && read(() => (BigInt(m.salt) & ((1n << 160n) - 1n)) === BigInt(`0x${Buffer.from(keccak_256(ext)).subarray(12).toString('hex')}`)));
-  say('recipient', e?.recipient === recipient && e.token === SIDES.ton.token.address); say('hash', e?.hash === hash);
+  say('recipient', e?.recipient === recipient && e.token === SIDES.ton.token.address); say('hash', e?.hash === hash); say('nothing_else', read(() => baseSame(q, { owner, recipient, hash }, t, ext)));
   return out;
 }
 

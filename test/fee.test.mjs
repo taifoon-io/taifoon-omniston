@@ -14,5 +14,5 @@ test('a fee of yours is asked for on the side the money arrives at, and the orde
   const plain = []; const p = await quote('base', 10_000_000n, { connect: service(plain) }); assert.equal('integrator_address' in plain[0], false); assert.deepEqual([p.yours, p.fee], [0n, 2991n]);
 });
 test('a fee without an address on the receiving side, of nothing, in parts of a unit or above 1 % is not asked for', async () => {
-  for (const yours of [{ address: TON, pips: 1000 }, { pips: 1000 }, { address: BASE, pips: 0 }, { address: BASE, pips: 1.5 }, { address: BASE, pips: 10_001 }]) { const seen = []; await assert.rejects(quote('ton', 1n, { yours, connect: service(seen) }), /fee_terms/); assert.equal(seen.length, 0); }
+  for (const yours of [{ address: TON, pips: 1000 }, { pips: 1000 }, { address: BASE, pips: 0 }, { address: BASE, pips: 1.5 }, { address: BASE, pips: 1005 }, { address: BASE, pips: 10_001 }]) { const seen = []; await assert.rejects(quote('ton', 1n, { yours, connect: service(seen) }), /fee_terms/); assert.equal(seen.length, 0); }
 });

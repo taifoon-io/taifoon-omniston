@@ -44,6 +44,9 @@ The network fee on TON is paid in Gram and is shown apart from the cost.
 | the quote it belongs to | the hash of your secret |
 | it goes to your own USDT wallet, computed from your address | |
 | it attaches at most 0.5 Gram; what the fees do not use comes back to your wallet | |
+| the quote ends within about five minutes, and the fees are 0.03 % and yours, if you take one | the same |
+
+Then it builds the whole order again from your terms and compares: an order that differs in anything else fails too.
 
 An order runs only against a secret. `secretOf()` makes one on your side, and the service is given its hash alone. Release the secret only
 once your side is funded: `funded` reads that from the chain, on Base and on TON, while the status that `follow` shows is the service's word.

@@ -6,7 +6,9 @@ import { ATTACH_MOST, accountOf, checkOrder, quote, tonTokenWallet, returnMessag
 
 const big = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, /^\d+n$/.test(v) ? BigInt(v.slice(0, -1)) : v]));
 const ORDERS = JSON.parse(readFileSync(new URL('./orders.json', import.meta.url), 'utf8')).map((o) => ({ ...o, quote: big(o.quote) }));
-const failed = (o, want = {}, q = {}, built = o.built) => checkOrder({ ...o.quote, ...q }, { ...o.want, ...want }, built).filter((c) => !c.ok).map((c) => c.check);
+const all = (o, want = {}, q = {}, built = o.built, now = o.quote.start_by - 200) => checkOrder({ ...o.quote, ...q }, { ...o.want, ...want }, built, { now }).filter((c) => !c.ok).map((c) => c.check);
+/** the fields that fail; whenever one does, the order as a whole has to fail too */
+const failed = (...a) => { const f = all(...a); const rest = f.filter((c) => !['nothing_else', 'attaches', 'own_token_wallet'].includes(c)); if (rest.length) assert.ok(f.includes('nothing_else'), String(f)); return f.filter((c) => c !== 'nothing_else'); };
 
 test('an order the live service built passes every check, both ways', () => {
   assert.deepEqual(ORDERS.map((o) => o.quote.from), ['ton', 'base']);
@@ -17,7 +19,7 @@ test('an order that says anything else fails the check of that field', () => {
   for (const o of ORDERS) {
     const to = accountOf(o.quote.to, o.quote.to === 'ton' ? `0:${'7'.repeat(64)}` : `0x${'7'.repeat(40)}`); const mine = o.quote.from === 'ton' ? `0:${'8'.repeat(64)}` : `0x${'8'.repeat(40)}`;
     assert.deepEqual(failed(o, { recipient: to }), ['recipient']); assert.deepEqual(failed(o, { hash: 'ab'.repeat(32) }), ['hash']);
-    assert.deepEqual(failed(o, {}, { gives: 1n }), ['gives']); assert.deepEqual(failed(o, {}, { funds: o.quote.funds + 1n }), ['funds']);
+    assert.deepEqual(failed(o, {}, { gives: 1n }), ['gives']); assert.deepEqual(failed(o, {}, { funds: o.quote.funds + 10_000n }), ['fee', 'funds']);
     assert.deepEqual(failed(o, { owner: mine }), o.quote.from === 'ton' ? ['own_token_wallet', 'returns_to_owner'] : ['owner']);
   }
 });
@@ -87,4 +89,25 @@ test('the return message goes to the order alone, asks for its end and carries n
   assert.equal(m.info.type, 'external-in'); assert.ok(m.info.dest.equals(Address.parse(order))); assert.equal(m.init ?? null, null);
   const b = m.body.beginParse(); assert.deepEqual([b.loadUint(32), b.loadMaybeAddress(), b.loadUint(32), b.remainingBits, b.remainingRefs], [0x2114702d, null, 0, 0, 0]);
   assert.throws(() => returnMessage('0x1'), /no_order_address/);
+});
+
+test('an order whose fields all read well still fails when anything else in it differs', () => {
+  const [ton, base] = ORDERS; const [m] = ton.built.messages; const root = Cell.fromHex(m.payload); const order = root.refs[0]; const only = (built, o) => assert.deepEqual(all(o, {}, {}, built), ['nothing_else']);
+  const payload = (c) => ({ messages: [{ ...m, payload: c.toBoc().toString('hex') }] });
+  // the honest order where a wallet throws it away, and somebody else's where it is passed on
+  const s = root.beginParse(); const head = beginCell().storeBits(s.loadBits(96)).storeCoins(s.loadCoins()).storeAddress(s.loadAddress()).storeAddress(s.loadAddress()); const evil = recut(order, { at: 32, bits: beginCell().storeUint(7, 256).endCell().bits });
+  only(payload(head.storeBit(1).storeRef(order).storeCoins(300_000_000n).storeBit(1).storeRef(evil).endCell()), ton);
+  // the times of the lock on TON, which decide when the money comes back
+  const [terms] = order.refs; const [source, target] = terms.refs; const long = recut(source.refs[1], { at: 619, bits: beginCell().storeUint(10n ** 10n, 64).endCell().bits });
+  only(payload(recut(root, { refs: { 0: recut(order, { refs: { 0: recut(terms, { refs: { 0: recut(source, { refs: { 1: long } }), 1: target } }) } }) } })), ton);
+  const typed = (f) => { const t = JSON.parse(base.built.typed_data); f(t); only({ ...base.built, typed_data: JSON.stringify(t) }, base); };
+  const traits = (f) => typed((t) => { t.message.makerTraits = String(f(BigInt(t.message.makerTraits))); });
+  traits((n) => n & ~(1n << 249n)); traits((n) => n & ~(1n << 251n)); traits((n) => n | (0xffffffffffn << 80n)); traits((n) => n | 1n); // no extension, nothing after the fill, no end, one taker
+  typed((t) => { t.message.takerAsset = `0x${'6'.repeat(40)}`; }); typed((t) => { t.message.receiver = `0x${'6'.repeat(40)}`; }); typed((t) => { t.primaryType = 'EIP712Domain'; }); typed((t) => { t.types.Order.reverse(); }); typed((t) => { t.types.Other = []; }); typed((t) => { t.domain.version = '3'; }); typed((t) => { t.message.more = '1'; });
+});
+test('a quote that ends too late, or whose fee is not the one agreed, does not pass', () => {
+  for (const o of ORDERS) {
+    assert.deepEqual(all(o, {}, {}, o.built, o.quote.start_by - 316), ['time']); assert.deepEqual(all(o, {}, {}, o.built, o.quote.start_by), ['time']); assert.ok(all(o, {}, { start_by: Number.NaN }).includes('time'));
+    assert.deepEqual(all(o, {}, { fee: o.quote.fee + 1n }), ['fee']); assert.ok(all(o, {}, { yours_pips: 1000 }).includes('fee'));
+  }
 });
