@@ -17,7 +17,7 @@ No sign-up, no API key. The package holds no key, signs nothing and sends nothin
 | `npx -y @taifoon/omniston quote 100` | the live price of moving 100 USDT from TON to Base, and what arrives |
 | `npx -y @taifoon/omniston quote 100 --from base` | the same, from Base to TON |
 | `npx -y @taifoon/omniston costs` | the cost for five sizes, as a share of the amount |
-| `npx -y @taifoon/omniston check 100 --owner <ton-address> --recipient <base-address>` | an order built by the live service, and nine checks of its bytes |
+| `npx -y @taifoon/omniston check 100 --owner <ton-address> --recipient <base-address>` | an order built by the live service, and the checks of its bytes |
 | `npx -y @taifoon/omniston follow <quote-id> --owner <address>` | where an order stands |
 | `npx -y @taifoon/omniston funded <hash> --recipient <address>` | whether your side, on Base or on TON, is funded, read from the chain by two providers or more |
 | `npx -y @taifoon/omniston return <lock-transaction>` | the message that ends an order on TON which did not run and pays its owner back |
