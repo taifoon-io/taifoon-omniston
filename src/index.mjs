@@ -401,6 +401,11 @@ async function told(url, take, { send = fetch, wait = 1_200, tonKeys }, none = (
   return fail('ton_unread');
 }
 const indexed = (index, account, n, io, from) => told(index.url(account, n, from), index.take, io);
+/** whether an order's contract on TON told the service's contract to pay its USDT out, back or on: then no secret moves anything there any more. True only when both indexes show it */
+export async function orderOver(order, { indexes = TON_INDEXES, ...io } = {}) {
+  const said = await Promise.allSettled(indexes.map((i) => indexed(i, order, 20, io)));
+  return said.length > 1 && said.every((r) => r.status === 'fulfilled' && r.value.some((x) => x.ok && x.out.some((m) => m.op === OP.pays_out && m.to === TON_CONTRACT)));
+}
 /** TON has to be this far past a message's end before its absence is final: the indexes write a block down some seconds after it */
 const PAST_S = 30;
 /**

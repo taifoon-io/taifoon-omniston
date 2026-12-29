@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { beginCell, Cell } from '@ton/core';
-import { funded, paysInTime, TON_CONTRACT, TON_INDEXES, tonKeysOf } from '../src/index.mjs';
+import { funded, orderOver, paysInTime, TON_CONTRACT, TON_INDEXES, tonKeysOf } from '../src/index.mjs';
 
 // a real position on TON that paid its recipient, as two indexes show it (scripts/record-ton.mjs)
 const { want, said } = JSON.parse(readFileSync(new URL('./ton.json', import.meta.url), 'utf8')); const [A, B] = TON_INDEXES.map((i) => new URL(i.url(TON_CONTRACT, 1)).host);
@@ -55,4 +55,11 @@ test('a position that paid long ago is found from the time its order was made, b
   assert.equal((await late({})).state, 'absent'); assert.equal(places.length, 0); const since = PAID.ends_at - 400;
   const f = await late({ since }); assert.deepEqual([f.state, f.providers], ['paid', 2]); assert.ok(places[0].includes(`start_utime=${since}&`)); assert.deepEqual(await late({ since }, true), { state: 'unknown' });
   places.length = 0; await late({ since, now: since + 880 }); assert.equal(places.length, 0, 'a recent order is read from the newest steps, with no read more');
+});
+test('an order is over only when both indexes show that its contract told the service\'s one to pay out', async () => {
+  const ORDER = `0:${'3'.repeat(64)}`; const seen = []; const center = (op, to = TON_CONTRACT, aborted = false) => ({ transactions: [{ now: 1, hash: 'AA==', mc_block_seqno: 5, description: { aborted }, in_msg: {}, out_msgs: [{ opcode: op, destination: to }] }] });
+  const api = (op, to = TON_CONTRACT, success = true) => ({ transactions: [{ utime: 1, hash: 'aa', success, in_msg: {}, out_msgs: [{ op_code: op, destination: { address: to } }] }] }); const PAYS = '0x18fd128c';
+  const over = (a, b) => orderOver(ORDER, { wait: 0, send: async (url) => { seen.push(url); const j = url.includes('toncenter') ? a : b; return j ? { ok: true, json: async () => j } : { ok: false, status: 400, json: async () => ({}) }; } });
+  assert.equal(await over(center(PAYS), api(PAYS)), true); assert.ok(seen.every((u) => u.includes(encodeURIComponent(ORDER))));
+  for (const [a, b] of [[center(PAYS), null], [null, api(PAYS)], [center(PAYS), api('0x2254c346')], [center('0x2254c346'), api(PAYS)], [center(PAYS, ORDER), api(PAYS)], [center(PAYS, TON_CONTRACT, true), api(PAYS)], [center(PAYS), api(PAYS, TON_CONTRACT, false)], [{ transactions: [] }, { transactions: [] }]]) assert.equal(await over(a, b), false);
 });
