@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { checkPlan, exchange, keepIn, keptIn } from '../src/exchange.mjs';
+import { checkPlan, exchange, keepIn, keptIn, rawTransaction } from '../src/exchange.mjs';
 
 const big = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, /^\d+n$/.test(v) ? BigInt(v.slice(0, -1)) : v]));
 const ORDERS = Object.fromEntries(JSON.parse(readFileSync(new URL('./orders.json', import.meta.url), 'utf8')).map((o) => { const quote = big(o.quote); return [quote.from, { ...o, quote }]; }));
@@ -70,9 +70,20 @@ test('a plan with other terms is not signed', async () => {
 
 test('an exchange that was interrupted goes on and never signs twice', async () => {
   const w = world('ton'); await assert.rejects(w.run({ sign: async () => { throw new Error('power cut'); } }), /power cut/); const state = w.kept.at(-1); assert.equal(state.signing, true);
-  const lock = { state: 'sent', transactions: ['ab'.repeat(32), TX] }; const found = world('ton', { lock }); const r = await found.run({ state }); assert.deepEqual([r.state, found.signed, found.kept.at(-1).transaction], ['done', 0, 'ab'.repeat(32)], 'its own lock is found'); assert.ok(found.now > ORDERS.ton.quote.start_by + 60);
+  const lock = { state: 'sent', transactions: ['ab'.repeat(32), TX] }; const found = world('ton', { lock }); const r = await found.run({ state }); assert.deepEqual([r.state, found.signed, found.kept.at(-1).transaction], ['done', 0, 'ab'.repeat(32)], 'its own lock is found'); assert.ok(found.now < ORDERS.ton.quote.start_by, 'at once, while the order runs');
   const none = world('ton'); assert.deepEqual([(await none.run({ state })).state, none.signed], ['not_sent', 0]); const unread = world('ton', { lock: { state: 'unknown' } }); assert.equal((await unread.run({ state })).state, 'open', 'unread is no end');
   const b = world('base'); assert.equal((await b.run({ state: stateOf('base') })).state, 'not_sent', 'no signature left'); assert.equal((await world('ton').run({ state: { ...state, ended: 'done' } })).state, 'done');
+});
+
+test('a wallet that names its message, or nothing, is paid all the same: the payment is found by its bytes', async () => {
+  for (const answer of [{ normalizedHash: `0x${'cd'.repeat(32)}` }, { transaction: 'cd'.repeat(32) }, undefined]) {
+    const w = world('ton', { lock: { state: 'sent', transactions: [TX] }, answers: { start: (x) => { x.started = x.asked.at(-1)[1].transaction === TX; return x.started ? { ok: true } : { ok: false, reason: 'transaction_unread' }; } } });
+    assert.equal((await w.run({ sign: async () => answer })).state, 'done'); assert.ok(w.now < ORDERS.ton.quote.start_by); assert.equal(w.kept.at(-1).transaction, TX);
+  }
+});
+
+test('an order as the wallet tools of TON take it', () => {
+  const [m] = planOf(ORDERS.ton).sign.messages; const t = rawTransaction({ messages: [m], valid_until: 7 }, '0:ab'); assert.deepEqual([t.fromAddress, t.validUntil, t.messages[0].address, t.messages[0].amount], ['0:ab', 7, m.to, m.attach]); assert.equal(Buffer.from(t.messages[0].payload, 'base64').toString('hex'), m.payload);
 });
 
 test('a wrong transaction from the wallet does not hide the lock', async () => {

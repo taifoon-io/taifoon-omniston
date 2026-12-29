@@ -7,7 +7,8 @@
  *
  *   await exchange({ from: 'ton', units, least, owner, recipient, call, sign, keep })   → { state, … }
  *     call(name, body)   one question to an exchange service (plan, start, next, release), its answer as an object
- *     sign(order)        your wallet: { messages, valid_until } → { transaction }, or from Base { typed, approve? } → { signature }
+ *     sign(order)        your wallet: { messages, valid_until } → { transaction } if it knows it (any other answer will do: the payment is found by its bytes), or
+ *                        from Base { typed, approve? } → { signature }. `rawTransaction(order, owner)` is the order as TON's Agentic Wallet tools take it
  *     keep(state)        writes the state down before anything can go wrong; it holds your secret. `keepIn(path)` makes one for a file
  *     tell(news)         what happens: { step, reason?, message? }; with `return` comes the message that brings your USDT back, which anybody may send to TON
  *     state              the state of an exchange that was interrupted: it goes on from there and never signs twice
@@ -26,7 +27,7 @@ const PAST_S = 60; const APART_S = 120; const LIFE_S = 315;
 const beganOf = (s) => s.plan.start_by - LIFE_S - APART_S;
 /** a word of the service that may be passed on: it could send back what it was given */
 const wordOf = (v) => (/^[a-z_]{3,40}$/.test(v ?? '') ? v : undefined); const ENDS = new Set(['done', 'returned']);
-/** an exchange nobody speaks of is looked at this often */ const LOOK_S = 30;
+/** an exchange nobody speaks of is looked at this often */ const LOOK_S = 30; /** and a payment nobody named is searched this often */ const SEARCH_S = 10;
 /** what you rely on somebody else for, by the side your money leaves */
 const RELIES = Object.freeze({ ton: ['payout_after_secret'], base: ['payout_after_secret', 'return_of_taken_usdc'] });
 const word = (v) => BigInt(v).toString(16).padStart(64, '0'); const now = () => Math.floor(Date.now() / 1000);
@@ -58,6 +59,8 @@ export const keptIn = (path) => { try { return JSON.parse(readFileSync(path, 'ut
 /** the order as your wallet gets it: only what was checked, whatever else the service sent along */
 const orderFor = (from, units, { plan, sign }) => (from === 'ton' ? { messages: sign.messages.map((m) => ({ to: String(m.to), attach: String(m.attach), payload: String(m.payload) })), valid_until: Number(plan.start_by) }
   : { typed: (({ domain, types, primaryType, message }) => ({ domain, types, primaryType, message }))(sign.typed), ...(sign.approve ? { approve: approval(units) } : {}) });
+/** an order from TON as `send_raw_transaction` of `@ton/mcp` takes it (pure) */
+export const rawTransaction = ({ messages, valid_until }, owner) => ({ fromAddress: owner, validUntil: valid_until, messages: messages.map((m) => ({ address: m.to, amount: m.attach, payload: Buffer.from(m.payload, 'hex').toString('base64') })) });
 /** the one thing kept of what a wallet answers */
 const signedOf = (from, a) => { const [name, digits] = from === 'ton' ? ['transaction', 64] : ['signature', 130]; const v = String(a?.[name] ?? '').replace(/^0x/, '').toLowerCase(); return new RegExp(`^[0-9a-f]{${digits}}$`).test(v) ? { [name]: v } : {}; };
 
@@ -98,10 +101,13 @@ export async function exchange({ from, units, least, owner, recipient, most_pips
     const failed = checkPlan(want, r, { now: clock() }).filter((c) => !c.ok).map((c) => c.check); if (failed.length) return { ok: false, reason: 'plan_failed_checks', failed };
     const { quote_id, gives, arrives, fee, start_by } = r.plan; const order = orderFor(from, want.units, r);
     s = { id: String(r.id), from, owner: me, recipient: to, secret, hash, at: clock(), plan: { quote_id, gives, arrives, fee, start_by: Number(start_by) }, payload: from === 'ton' ? order.messages[0].payload : null }; await save({ signing: true }); // reason: on the disk before the wallet signs, so a stop here never leads to a second order
-    said('signing', { relies_on: RELIES[from] }); const signed = signedOf(from, await sign(order)); await save(signed); if (!Object.keys(signed).length) said('waiting', { reason: 'wallet_answer' });
+    said('signing', { relies_on: RELIES[from] }); const signed = signedOf(from, await sign(order)); await save(signed); if (from === 'base' && !signed.signature) said('waiting', { reason: 'wallet_answer' });
   }
-  const to = other(s.from); const till = clock() + patience; let looked = 0; let look = null; let own = null;
+  const to = other(s.from); const till = clock() + patience; let looked = 0; let look = null; let own = null; let searched = 0;
+  /** the transaction that opened this order, found by the order's own bytes: a wallet may name its message, or nothing */
+  const paidBy = async () => { const l = await see.lockOf({ owner: s.owner, payload: s.payload, since: beganOf(s), until: s.plan.start_by }); for (const t of l.transactions ?? []) if ((await see.orderOf(t))?.hash === s.hash) return t; return null; };
   for (; clock() < till; await sleep(every)) {
+    if (s.from === 'ton' && !s.started && clock() - searched >= SEARCH_S) { searched = clock(); const t = await paidBy().catch(() => null); if (t && t !== s.transaction) await save({ transaction: t }); } // reason: what is not found yet is searched again
     if ((s.transaction || s.signature) && !s.started) { const r = await ask('start', s.transaction ? { transaction: s.transaction } : { signature: s.signature }); if (r.ok || r.reason === 'started') { await save({ started: true }); said('started'); } else said('waiting', { reason: wordOf(r.reason) }); }
     const r = await ask('next'); const act = r.act ?? {};
     if (r.ok && act.step === 'disclose') {
