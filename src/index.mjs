@@ -302,19 +302,22 @@ async function findLock(want, io) {
   if (want.transaction) { // the lock is known: only its end is looked for
     const [[tip], [receipt]] = await Promise.all([baseRpc([['eth_blockNumber']], io), baseRpc([['eth_getTransactionReceipt', want.transaction]], io)]);
     if (receipt?.status !== '0x1' || !receipt.logs.some((l) => isLock(l, want))) return { opened: null, closed: null };
-    return { opened: want.transaction, closed: await endOf(positionIn(receipt, want), Number(receipt.blockNumber), Number(tip), io) };
+    return { opened: want.transaction, closed: await endOf(positionIn(receipt, want), want.units, Number(receipt.blockNumber), Number(tip), io) };
   }
   const reach = want.since === undefined ? null : await reachOf(want.since, io); const read_to = reach?.read_to;
   const [tip] = reach ? [reach.head] : want.block ? [want.block] : await baseRpc([['eth_blockNumber']], io); const head = Number(tip); const hexOf = (n) => `0x${Math.max(0, n).toString(16)}`;
   const pages = await baseRpc(Array.from({ length: PAGES }, (_, i) => ['eth_getLogs', { address: BASE_CONTRACT, topics: [LOCKED], fromBlock: hexOf(head - (i + 1) * PAGE + 1), toBlock: hexOf(head - i * PAGE) }]), io);
   const l = pages.flat().find((x) => isLock(x, want)); if (!l) return { opened: null, closed: null, read_to };
-  const [receipt] = await baseRpc([['eth_getTransactionReceipt', l.transactionHash]], io); return { opened: l.transactionHash, closed: await endOf(positionIn(receipt, want), Number(l.blockNumber), reach?.tip ?? head, io) };
+  const [receipt] = await baseRpc([['eth_getTransactionReceipt', l.transactionHash]], io); return { opened: l.transactionHash, closed: await endOf(positionIn(receipt, want), want.units, Number(l.blockNumber), reach?.tip ?? head, io) };
 }
-/** the transaction that ended a position, or null while it has none. Most end within minutes, but whoever funded one may take it back at any later time: five hours are searched, and a longer silence is no answer */
+/** the transaction that ended a position, or null while it has none. Most end within minutes, but whoever funded one may take it back at any later time: one that still holds its USDC has no end, and for an empty one five hours are searched */
 const END_PAGES = 100; const PAGES_AT_ONCE = 5;
-async function endOf(position, from, head, io) {
+async function endOf(position, units, from, head, io) {
   for (let i = 0; from + i * PAGE <= head; i += PAGES_AT_ONCE) {
     if (i === END_PAGES) fail('base_unread');
+    if (i === PAGES_AT_ONCE) { // reason: a balance that was not read leaves the search as it is
+      const [held] = await baseRpc([['eth_call', { to: SIDES.base.token.address, data: `${SIG.balance}${word(position)}` }, 'latest']], io).catch(() => ['0x0']); if (BigInt(held) >= units) return null;
+    }
     const ends = await baseRpc(Array.from({ length: PAGES_AT_ONCE }, (_, k) => from + (i + k) * PAGE).filter((at) => at <= head).map((at) => ['eth_getLogs', { address: position, fromBlock: `0x${at.toString(16)}`, toBlock: `0x${Math.min(head, at + PAGE - 1).toString(16)}` }]), io);
     const end = ends.flat().find((x) => [SIG.paid, SIG.cancelled].includes(x.topics[0])); if (end) return end.transactionHash;
   }
