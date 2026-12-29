@@ -91,6 +91,11 @@ test('the hash of the message in place of the transaction does not hide the lock
   const [state, told, w] = await run({ state: 'sent', transactions: [TX] }); assert.deepEqual([state, told, w.kept.at(-1).transaction], ['open', true, TX]); assert.equal(w.looked.since, ORDERS.ton.quote.start_by - 435, 'from the order, not from the clock'); assert.equal((await run({ state: 'absent' }))[0], 'open');
 });
 
+test('a provider that hangs does not hold the secret up', async () => {
+  let reads = 0; const w = world('base', { acts: ['wait', 'wait', 'disclose'], paid: false }); const at = ORDERS.base.quote.start_by; w.now = at - 200; const state = stateOf('base', { signature: SIGNATURE.slice(2), started: true }); w.started = true; w.now = at + 61; w.position.ends_at = at + 300;
+  const r = await w.run({ state, soon: 5, patience: 60, io: { funded: async () => { reads += 1; return w.position; }, lockOnBase: () => new Promise(() => {}), time: async () => w.now } }); assert.equal(r.state, 'open'); assert.ok(w.names().includes('release')); assert.ok(reads > 1);
+});
+
 test('money the other side took without paying is an alarm', async () => {
   for (const from of ['ton', 'base']) { const w = world(from, { acts: ['wait'], position: { state: 'absent' }, base: { state: 'ended' }, order: { hash: ORDERS.ton.want.hash, state: 'ended' } }); assert.equal((await w.run()).state, 'open'); assert.ok(w.told.some((t) => t.step === 'alarm' && t.reason === 'unpaid'), from); }
 });
