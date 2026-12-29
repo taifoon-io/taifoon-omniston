@@ -42,6 +42,8 @@ The network fee on TON is paid in Gram and is shown apart from the cost.
 | the hash of your secret | the signature also covers the account and the hash |
 | only you can get the money back when the order does not run | the account that receives |
 | the quote it belongs to | the hash of your secret |
+| it goes to your own USDT wallet, computed from your address | |
+| it attaches at most 0.5 Gram; what the fees do not use comes back to your wallet | |
 
 An order runs only against a secret. `secretOf()` makes one on your side, and the service is given its hash alone. Release the secret only
 once your side is funded: `funded` reads that from the chain, on Base and on TON, while the status that `follow` shows is the service's word.

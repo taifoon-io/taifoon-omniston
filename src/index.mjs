@@ -4,7 +4,7 @@
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { keccak_256 } from '@noble/hashes/sha3';
-import { Address, Cell, beginCell, external, storeMessage } from '@ton/core';
+import { Address, Cell, beginCell, contractAddress, external, storeMessage } from '@ton/core';
 
 /** the two networks and their dollar tokens, vendored from the coord language (scripts/vendor.mjs) */
 export const { sides: SIDES } = JSON.parse(readFileSync(new URL('../coord-lang/omniston.json', import.meta.url), 'utf8'));
@@ -85,7 +85,9 @@ export function checkOrder(q, { owner, recipient, hash }, built) {
   const read = (f) => { try { return f(); } catch { return null; } }; // reason: bytes of another shape hold nothing to check, so every check of them fails
   if (q.from === 'ton') {
     const o = built.messages?.length === 1 ? read(() => tonOrder(built.messages[0].payload)) : null;
-    say('one_message', built.messages?.length === 1); say('contract', o?.to === TON_CONTRACT && o.code === ORDER_CODE && o.condition === ORDER_CONDITION);
+    const m = built.messages?.[0]; const attach = read(() => BigInt(m.send_amount));
+    say('one_message', built.messages?.length === 1); say('own_token_wallet', Boolean(m) && accountOf('ton', m.target_address) === read(() => tonTokenWallet(owner))); say('attaches', attach !== null && attach > 0n && attach <= ATTACH_MOST);
+    say('contract', o?.to === TON_CONTRACT && o.code === ORDER_CODE && o.condition === ORDER_CONDITION);
     say('gives', o?.gives === q.gives); say('funds', o?.funds === q.funds); say('token', o?.token === SIDES.base.token.address && o?.chain === 8453n);
     say('recipient', o?.recipient === recipient); say('hash', o?.hash === hash); say('returns_to_owner', Boolean(o) && o.owners.every((a) => a === owner)); say('quote', o?.quote_id === q.quote_id);
     return out;
@@ -99,6 +101,13 @@ export function checkOrder(q, { owner, recipient, hash }, built) {
   say('recipient', e?.recipient === recipient && e.token === SIDES.ton.token.address); say('hash', e?.hash === hash);
   return out;
 }
+
+/** the most Gram a message may attach, in nanogram: the service asks for 0.4 and names 0.12 as the likely use; the rest comes back to the owner's wallet */
+export const ATTACH_MOST = 500_000_000n;
+/** the code of every USDT wallet on TON: a pointer to the one copy the chain keeps */
+const USDT_WALLET_CODE = Cell.fromHex('b5ee9c72010101010023000842028f452d7a4dfd74066b682365177259ed05734435be76b5fd4bd5d8af2b7c3d68');
+/** where an owner's USDT stands on TON, computed from the owner alone (pure): a message of an order goes there and nowhere else */
+export const tonTokenWallet = (owner) => contractAddress(0, { code: USDT_WALLET_CODE, data: beginCell().storeUint(0, 4).storeCoins(0).storeAddress(Address.parse(owner)).storeAddress(Address.parse(SIDES.ton.token.address)).endCell() }).toRawString();
 
 /** the 1inch order contract on Base that a signed order names, and that the USDC is approved to */
 export const BASE_ORDERS = '0xe7405facdedb2512e91f2886bdff13231343af5e';

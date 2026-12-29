@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { Address, beginCell, Cell, loadMessage } from '@ton/core';
-import { accountOf, checkOrder, quote, returnMessage, secretOf, SIDES, unitsOf, follow } from '../src/index.mjs';
+import { ATTACH_MOST, accountOf, checkOrder, quote, tonTokenWallet, returnMessage, secretOf, SIDES, unitsOf, follow } from '../src/index.mjs';
 
 const big = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, /^\d+n$/.test(v) ? BigInt(v.slice(0, -1)) : v]));
 const ORDERS = JSON.parse(readFileSync(new URL('./orders.json', import.meta.url), 'utf8')).map((o) => ({ ...o, quote: big(o.quote) }));
@@ -18,17 +18,25 @@ test('an order that says anything else fails the check of that field', () => {
     const to = accountOf(o.quote.to, o.quote.to === 'ton' ? `0:${'7'.repeat(64)}` : `0x${'7'.repeat(40)}`); const mine = o.quote.from === 'ton' ? `0:${'8'.repeat(64)}` : `0x${'8'.repeat(40)}`;
     assert.deepEqual(failed(o, { recipient: to }), ['recipient']); assert.deepEqual(failed(o, { hash: 'ab'.repeat(32) }), ['hash']);
     assert.deepEqual(failed(o, {}, { gives: 1n }), ['gives']); assert.deepEqual(failed(o, {}, { funds: o.quote.funds + 1n }), ['funds']);
-    assert.deepEqual(failed(o, { owner: mine }), [o.quote.from === 'ton' ? 'returns_to_owner' : 'owner']);
+    assert.deepEqual(failed(o, { owner: mine }), o.quote.from === 'ton' ? ['own_token_wallet', 'returns_to_owner'] : ['owner']);
   }
 });
 
 test('changed or missing bytes never pass', () => {
   const [ton, base] = ORDERS;
-  assert.ok(failed(ton, {}, {}, { messages: [] }).length === 9); assert.ok(failed(ton, {}, {}, { messages: [{ payload: 'zz' }] }).length >= 8);
+  assert.ok(failed(ton, {}, {}, { messages: [] }).length === 11); assert.ok(failed(ton, {}, {}, { messages: [{ payload: 'zz' }] }).length >= 10);
   assert.ok(failed(ton, {}, {}, { messages: [...ton.built.messages, ...ton.built.messages] }).includes('one_message'));
   const ext = Buffer.from(base.built.order_extension, 'base64'); ext[ext.length - 1] ^= 1;
   assert.deepEqual(failed(base, {}, {}, { ...base.built, order_extension: ext.toString('base64') }), ['signature_covers_extension']);
   assert.ok(failed(base, {}, {}, {}).length === 9);
+});
+
+test('the message of an order from TON goes to the owner\'s own USDT wallet and attaches no more than it needs', () => {
+  const [ton] = ORDERS; const [m] = ton.built.messages; const sent = (x) => failed(ton, {}, {}, { messages: [{ ...m, ...x }] });
+  assert.deepEqual(sent({ target_address: `0:${'6'.repeat(64)}` }), ['own_token_wallet']); assert.deepEqual(sent({ target_address: undefined }), ['own_token_wallet']);
+  assert.deepEqual(sent({ send_amount: String(ATTACH_MOST) }), []); for (const send_amount of [String(ATTACH_MOST + 1n), '0', '-1', 'x', undefined]) assert.deepEqual(sent({ send_amount }), ['attaches']);
+  // Omniston's own contract and its USDT wallet, as the chain names them
+  assert.equal(tonTokenWallet('0:f26cef3c97696bac09802d152aa6680413fb6ec64e75d05e18778c636d06710b'), '0:4d8c50cd4eabdb281c584edb5464dd8af5bc2c10e2ae01dadf787339c5368a4c');
 });
 
 /** a cell again, with `bits` put in at `at` and some of its refs replaced */
