@@ -46,3 +46,20 @@ test('the search covers a quarter of an hour without a gap, in pages a public pr
   const pages = [...new Set(asked.map(String))].map((x) => x.split(',').map(Number)).sort((a, b) => a[0] - b[0]); // each provider asks the same pages
   assert.ok(pages.every(([a, b], i) => b - a < 1_000 && (i === 0 || a === pages[i - 1][1] + 1))); assert.ok(pages.at(-1)[1] - pages[0][0] + 1 >= 4_500);
 });
+test('of two positions under one hash the one that pays counts, and one that cannot be read leaves an ended one unproven', async () => {
+  const DEAD = '9'.repeat(40); const TX = `0x${'d'.repeat(64)}`; const LOCKED = PAID.position.slice(2); const isHead = (p) => p[0]?.address === '0xaca3e2f9b61a44892926bc6c3e104192e7d1c3cd';
+  // the same opening once more in its own transaction, at another address, which holds nothing
+  const swap = (x) => JSON.parse(JSON.stringify(x).replaceAll(LOCKED, DEAD).replaceAll(PAID.transaction, TX));
+  const twice = (first, broken = false) => (m, p, x) => {
+    if (m === 'eth_getLogs' && isHead(p)) { const own = x.filter((l) => l.data.includes(LOCKED)); return first ? [...swap(own), ...x] : [...x, ...swap(own)]; }
+    if (p[0]?.address === `0x${DEAD}`) return []; if (p[0] === TX) return broken ? null : swap(said[`${m} ${JSON.stringify([PAID.transaction])}`]); if (m === 'eth_call' && String(p[0].data).includes(DEAD)) return word(0); return x;
+  };
+  for (const first of [true, false]) { const r = await ask({}, { all: twice(first) }); assert.deepEqual([r.state, r.position], ['paid', PAID.position]); assert.equal((await ask({}, { all: twice(first, true) })).state, 'paid'); }
+  const gone = (m, p, x) => { const y = twice(true, true)(m, p, x); return m === 'eth_getLogs' && p[0].address === PAID.position ? [] : y; }; assert.deepEqual(await ask({ now: PAID.ends_at + 1 }, { all: gone }), { state: 'unknown' });
+});
+test('a position that pays out too late is not yours, however much lies in it', async () => {
+  const old = '000000b4000000780000000100000000'; const at = (...t) => (m, p, x) => { const y = open()(m, p, x); if (m !== 'eth_getTransactionByHash') return y; const all = y.input.split(old); assert.ok(all.length > 1); return { ...y, input: all.join(`${t.reverse().map((n) => n.toString(16).padStart(8, '0')).join('')}00000000`) }; };
+  const derived = (f) => (m, p, x) => (m === 'eth_call' && p[0].to !== SIDES.base.token.address ? word(PAID.position) : f(m, p, x)); // the contract derives this position from any terms
+  assert.equal((await ask(BEFORE, { all: derived(at(1, 120, 180)) })).state, 'funded');
+  for (const t of [[1, 179, 180], [170, 175, 180], [1, 180, 180], [200, 200, 180]]) assert.deepEqual(await ask(BEFORE, { all: derived(at(...t)) }), { state: 'absent' });
+});

@@ -59,6 +59,11 @@ An order from Base is a signature. It runs only if your wallet has approved the 
 Until the other side takes the order, your USDC stays in your wallet. If it takes the USDC and then stops, you cannot fetch it back yourself:
 the other side returns it after four minutes, or a holder of the order contract's access token does after five.
 
+## Your own keys for TON
+
+It works without a key. The two public indexes of TON it reads then answer about one read a second each, and TonAPI a limited number a day; when one
+stops answering, `funded` says `unknown`. For steady use set `TONCENTER_API_KEY` and `TONAPI_KEY`. Each goes only to its own index, in a header.
+
 ## As a library
 
 ```js

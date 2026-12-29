@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { funded, TON_CONTRACT, TON_INDEXES } from '../src/index.mjs';
+import { beginCell, Cell } from '@ton/core';
+import { funded, paysInTime, TON_CONTRACT, TON_INDEXES, tonKeysOf } from '../src/index.mjs';
 
 // a real position on TON that paid its recipient, as two indexes show it (scripts/record-ton.mjs)
 const { want, said } = JSON.parse(readFileSync(new URL('./ton.json', import.meta.url), 'utf8')); const [A, B] = TON_INDEXES.map((i) => new URL(i.url(TON_CONTRACT, 1)).host);
@@ -25,4 +26,24 @@ test('a position of somebody else, with less money, another token or other code 
 test('one index alone, or two that differ, prove nothing', async () => {
   assert.deepEqual(await ask(BEFORE, { [A]: open, [B]: () => null }), { state: 'unknown' }); assert.deepEqual(await ask(BEFORE, { [A]: open, [B]: () => ({ transactions: [] }) }), { state: 'unknown' });
   assert.deepEqual(await ask(BEFORE, { [A]: open }), { state: 'unknown' }, 'one says open, the other says paid');
+});
+test('of two positions under one hash the one that pays counts, whichever is listed first', async () => {
+  const DEAD = `0:${'9'.repeat(64)}`; const at = (o, k) => (o[k]?.address ? { ...o, [k]: { ...o[k], address: DEAD } } : { ...o, [k]: DEAD });
+  // the same lock once more, opening another position that never took it
+  const twice = (first) => (j, url) => { if (url.includes(encodeURIComponent(DEAD))) return { transactions: [] }; const t = j.transactions.find((x) => op(x) === '0x7362d09c'); if (!t) return j;
+    const dead = { ...structuredClone(t), out_msgs: t.out_msgs.map((m) => ((m.opcode ?? m.op_code) === '0xf240cd30' ? at(m, 'destination') : m)) }; return { transactions: first ? [dead, ...j.transactions] : [...j.transactions, dead] }; };
+  for (const first of [true, false]) { const r = await ask({}, { all: twice(first) }); assert.deepEqual([r.state, r.position], ['paid', PAID.position]); const o = await ask(BEFORE, { all: (j, url) => { const k = twice(first)(j, url); return open(k); } }); assert.deepEqual([o.state, o.position], ['funded', PAID.position]); }
+});
+test('a position that pays out too late is not yours, however much lies in it', async () => {
+  // the lock as recorded, its times written anew
+  const timed = (first, others, back) => (cell) => { const p = cell.refs.at(-1); const s = p.refs[0].beginParse(); const terms = beginCell().storeBits(s.loadBits(32 + 256)).storeAddress(s.loadAddress()); s.skip(192); terms.storeUint(first, 64).storeUint(others, 64).storeUint(back, 64).storeSlice(s);
+    const redo = (c, refs) => { const b = beginCell().storeBits(c.bits); for (const r of refs) b.storeRef(r); return b.endCell(); }; return redo(cell, [...cell.refs.slice(0, -1), redo(p, [terms.endCell(), ...p.refs.slice(1)])]); };
+  const at = (...times) => (j) => { const k = open(j); for (const x of k.transactions) if (op(x) === '0x7362d09c') { const m = x.in_msg; if (m.raw_body) m.raw_body = timed(...times)(Cell.fromBoc(Buffer.from(m.raw_body, 'hex'))[0]).toBoc().toString('hex'); else m.message_content.body = timed(...times)(Cell.fromBase64(m.message_content.body)).toBoc().toString('base64'); } return k; };
+  assert.equal((await ask(BEFORE, { all: at(1, 120, 180) })).state, 'funded');
+  for (const t of [[1, 179, 180], [170, 175, 180], [1, 180, 180], [200, 200, 180]]) { assert.deepEqual(await ask(BEFORE, { all: at(...t) }), { state: 'absent' }); assert.equal(paysInTime(...t), false); }
+});
+test('a key of yours goes to its own index only, in a header, and nowhere without one', async () => {
+  const seen = []; const send = async (url, o) => { seen.push([new URL(url).host, o.headers, o.redirect, url]); return { ok: true, json: async () => said[url] }; }; const run = async (tonKeys) => { seen.length = 0; await funded(want, { send, tonKeys }); return seen; };
+  for (const [host, headers, redirect, url] of await run(tonKeysOf({ TONCENTER_API_KEY: 'one', TONAPI_KEY: 'two' }))) { assert.deepEqual(headers, host === 'toncenter.com' ? { 'x-api-key': 'one' } : { authorization: 'Bearer two' }); assert.equal(redirect, 'error'); assert.ok(!/one|two/.test(url)); }
+  const free = await run(tonKeysOf({})); assert.deepEqual(new Set(free.map(([host]) => host)), new Set(['toncenter.com', 'tonapi.io'])); for (const [, headers] of free) assert.equal(headers, undefined);
 });

@@ -10,6 +10,9 @@
 - `check --from base --owner` says whether the wallet holds and has approved the amount, and gives the call that approves it.
 - `funded` reads TON too, for an order from Base: two independent indexes have to show the same position.
 - Two of the three default providers on Base now search logs over a quarter of an hour, so an order that no side took reads `absent`.
+- `funded` looks at every position under a hash and answers for the one that pays or holds the money, not for the first it finds.
+- `funded` refuses a position whose payout opens too late to reach its recipient before it can be cancelled.
+- `TONCENTER_API_KEY` and `TONAPI_KEY`: your own keys for the two indexes of TON.
 - `lockOnBase` reads where the USDC of an order from Base is: not taken, locked, returned in full or paid on.
 - The README says what an order from Base needs before it runs, and who returns the USDC when it stops half way.
 - `funded` also says whether the position is `posted` to Ethereum.
