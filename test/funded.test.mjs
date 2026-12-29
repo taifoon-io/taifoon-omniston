@@ -63,3 +63,10 @@ test('a position that pays out too late is not yours, however much lies in it', 
   assert.equal((await ask(BEFORE, { all: derived(at(1, 120, 180)) })).state, 'funded');
   for (const t of [[1, 179, 180], [170, 175, 180], [1, 180, 180], [200, 200, 180]]) assert.deepEqual(await ask(BEFORE, { all: derived(at(...t)) }), { state: 'absent' });
 });
+test('a position that paid long ago is found from the time its order was made', async () => {
+  const born = PAID.ends_at - 180; const at = (n) => born + Math.round((n - want.block) / 5); const tip = want.block + 1_000_000; const logs = Object.entries(said).filter(([k]) => k.startsWith('eth_getLogs')).flatMap(([, v]) => v); const blocks = [];
+  const later = (m, p, x) => { if (m === 'eth_blockNumber') return `0x${tip.toString(16)}`; if (m === 'eth_getBlockByNumber' && p[0] !== 'safe') { const n = p[0] === 'latest' ? tip : Number(p[0]); blocks.push(n); return x ?? { number: `0x${n.toString(16)}`, timestamp: `0x${at(n).toString(16)}` }; }
+    return m === 'eth_getLogs' ? logs.filter((l) => l.address === p[0].address && Number(l.blockNumber) >= Number(p[0].fromBlock) && Number(l.blockNumber) <= Number(p[0].toBlock)) : x; };
+  const read = (w) => ask({ block: undefined, now: at(tip), ...w }, { all: later }); assert.equal((await read({})).state, 'absent'); const f = await read({ since: born - 200 }); assert.deepEqual([f.state, f.providers], ['paid', 3]);
+  assert.equal((await read({ since: born + 100 })).state, 'absent', 'a search that begins after it does not find it'); assert.equal((await ask({ block: undefined, now: at(tip), since: born - 200 }, { all: (m, p, x) => (m === 'eth_getBlockByNumber' ? null : later(m, p, x)) })).state, 'unknown');
+});

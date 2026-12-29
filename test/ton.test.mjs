@@ -47,3 +47,12 @@ test('a key of yours goes to its own index only, in a header, and nowhere withou
   for (const [host, headers, redirect, url] of await run(tonKeysOf({ TONCENTER_API_KEY: 'one', TONAPI_KEY: 'two' }))) { assert.deepEqual(headers, host === 'toncenter.com' ? { 'x-api-key': 'one' } : { authorization: 'Bearer two' }); assert.equal(redirect, 'error'); assert.ok(!/one|two/.test(url)); }
   const free = await run(tonKeysOf({})); assert.deepEqual(new Set(free.map(([host]) => host)), new Set(['toncenter.com', 'tonapi.io'])); for (const [, headers] of free) assert.equal(headers, undefined);
 });
+test('a position that paid long ago is found from the time its order was made, by both indexes', async () => {
+  const places = []; const late = (w, broken = false) => funded({ ...want, now: PAID.ends_at + 90_000, ...w }, { wait: 0, send: async (url) => {
+    if (url.includes('start_utime=')) { places.push(url); return broken ? { ok: false, status: 400 } : { ok: true, json: async () => ({ transactions: [{ lt: '500' }] }) }; }
+    const from = url.includes('sort=asc&start_lt=500') || url.includes('sort_order=asc&after_lt=499'); const [, own] = Object.entries(said).find(([u]) => new URL(u).host === new URL(url).host); return { ok: true, json: async () => (from ? structuredClone(own) : { transactions: [] }) };
+  } });
+  assert.equal((await late({})).state, 'absent'); assert.equal(places.length, 0); const since = PAID.ends_at - 400;
+  const f = await late({ since }); assert.deepEqual([f.state, f.providers], ['paid', 2]); assert.ok(places[0].includes(`start_utime=${since}&`)); assert.deepEqual(await late({ since }, true), { state: 'unknown' });
+  places.length = 0; await late({ since, now: since + 880 }); assert.equal(places.length, 0, 'a recent order is read from the newest steps, with no read more');
+});
